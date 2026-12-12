@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { levantar } from './entorno.js';
 import { post as postPantalla } from '../public/js/api.js';
 import { seccionControl } from '../public/js/views/visita-partes.js';
+import { leerCobro, guardarCobro, borrarCobro } from '../public/js/cobro-pendiente.js';
 
 let e, c, d;
 before(async () => {
@@ -113,15 +114,26 @@ test('Un cobro incierto de una orden no modifica otra al consultarla ni al reint
   const rutaA = `${e.base}/api/visitas/${a.id}/pagos`;
   const cuerpo = { importe: '20000', medio: 'efectivo' };
   const op = { idempotencia: 'pago-incierto-orden-a', cabeceras: { Cookie: c.cookie } };
+  const datos = new Map();
+  const storage = { getItem: (k) => datos.get(k) ?? null, setItem: (k, v) => datos.set(k, v), removeItem: (k) => datos.delete(k) };
+  const identidadA = { taller: 1, usuario: 1, visita: a.id };
+  const identidadB = { ...identidadA, visita: b.id };
+  guardarCobro(storage, identidadA, { clave: op.idempotencia, cuerpo });
   const fetchReal = globalThis.fetch;
   try {
     globalThis.fetch = async (...args) => { const res = await fetchReal(...args); await res.arrayBuffer(); throw new TypeError('Respuesta perdida'); };
     await assert.rejects(postPantalla(rutaA, cuerpo, op), (err) => err.datos.guardadoSinConfirmar === true);
   } finally { globalThis.fetch = fetchReal; }
   const despuesB = (await c.get(`/api/visitas/${b.id}`)).visita;
+  assert.equal(leerCobro(storage, identidadB), null, 'otra orden no recupera el cobro');
+  assert.equal(leerCobro(storage, { ...identidadA, usuario: 2 }), null, 'otra persona no recupera el cobro');
+  assert.deepEqual(leerCobro(storage, identidadA), { clave: op.idempotencia, cuerpo });
   assert.deepEqual(despuesB.totales, antesB.totales);
   assert.deepEqual(despuesB.cuenta, antesB.cuenta);
-  assert.equal((await postPantalla(rutaA, cuerpo, op)).repetido, true);
+  const recuperado = leerCobro(storage, identidadA);
+  assert.equal((await postPantalla(rutaA, recuperado.cuerpo, { ...op, idempotencia: recuperado.clave })).repetido, true);
+  borrarCobro(storage, identidadA, recuperado.clave);
+  assert.equal(leerCobro(storage, identidadA), null);
   const despuesA = (await c.get(`/api/visitas/${a.id}`)).visita;
   assert.equal(despuesA.totales.cobrado, 7000000);
   assert.equal(despuesA.totales.saldo, 7050000);

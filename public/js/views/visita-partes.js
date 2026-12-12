@@ -8,6 +8,7 @@ import { qrSVG } from '../qr-util.js?v=0.7.2';
 import {catalogoPresupuesto,enlazarCatalogoPresupuesto} from '../presupuesto-pos.js?v=0.7.2';
 import {normalizar} from '../seleccion-rapida.js?v=0.7.2';
 import {vistaHallazgos,enlazarHallazgos} from '../hallazgos.js?v=0.7.2';
+import {leerCobro,guardarCobro,borrarCobro} from '../cobro-pendiente.js?v=0.7.2';
 
 const resp = (l) => l.respuesta?.respuesta || (l.autorizada_ingreso ? 'autoriza' : null);
 const RESULTADOS = [['resuelto', 'Resuelto y comprobado', 'check'], ['mejoro', 'Mejoró, pero falta resolver', 'alerta'], ['no_reproducido', 'No se pudo reproducir el problema', 'info'], ['pendiente', 'Sigue pendiente', 'reloj']];
@@ -865,6 +866,12 @@ export function seccionCobros(v, app) {
   const realizadoSinLiquidar = (v.presupuesto?.lineas || []).filter((l) => l.estado === 'vigente' && resp(l) === 'autoriza' && l.realizado_at && !l.cargo_id);
   const anulados = new Set(v.cuenta.filter((m) => m.anula_id).map((m) => m.anula_id));
   const clave = (crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random());
+  const identidad = { taller: app.sesion.taller?.id, usuario: app.sesion.usuario.id, visita: v.id };
+  let storage, pendiente = null, errorPendiente = '';
+  if (typeof window !== 'undefined') {
+    try { storage = window.sessionStorage; pendiente = leerCobro(storage, identidad); }
+    catch { errorPendiente = 'No se puede verificar si hay un cobro pendiente en esta pestaña. Revisá los movimientos antes de registrar otro.'; }
+  }
   const TIPO = { cargo: 'Liquidación', pago: 'Pago', devolucion_dinero: 'Devolución de dinero', nota_credito: 'Nota de crédito', anulacion: 'Anulación' };
   return {
     html: `<section class="bloque" aria-labelledby="t-cob">
@@ -878,12 +885,13 @@ export function seccionCobros(v, app) {
       </div>
       ${realizadoSinLiquidar.length && app.puede('visita.liquidar') && !v.anulada_at ? `<div class="panel panel__cuerpo fila"><div><p><strong>Hay trabajos realizados sin liquidar:</strong> ${realizadoSinLiquidar.map((l) => esc(l.descripcion)).join(', ')} (${pesos(realizadoSinLiquidar.reduce((n, l) => n + l.importe, 0))}).</p><p class="muted small">Se liquida solo lo realizado. Lo postergado o rechazado nunca se suma.</p></div>
         <div class="bloque">${v.controles.some((c) => c.vigente) || v.entregada_at ? '' : `<p id="bloqueo-liquidar" class="small">Primero comprobá el resultado en <a href="#/visitas/${v.id}/control">Control y entrega</a>.</p>`}<button type="button" class="btn btn-oscuro" data-liquidar ${v.controles.some((c) => c.vigente) || v.entregada_at ? '' : 'disabled aria-disabled="true" aria-describedby="bloqueo-liquidar"'}>${icono('dinero')}Liquidar</button></div></div>` : ''}
-      ${app.puede('caja.registrar') && !v.anulada_at && Math.max(t.liquidado, t.autorizado) > t.cobrado ? `<div class="panel panel__cuerpo"><form class="form" id="f-pago" novalidate data-clave="${clave}"><h3>${t.liquidado ? 'Registrar pago' : 'Registrar seña o anticipo'}</h3>
+      ${errorPendiente && app.puede('caja.registrar') ? aviso(errorPendiente, 'ambar', 'alerta') : ''}
+      ${app.puede('caja.registrar') && !v.anulada_at && !errorPendiente && (pendiente || Math.max(t.liquidado, t.autorizado) > t.cobrado) ? `<div class="panel panel__cuerpo"><form class="form" id="f-pago" novalidate data-clave="${esc(pendiente?.clave || clave)}"><h3>${pendiente ? 'Cobro pendiente de verificar' : t.liquidado ? 'Registrar pago' : 'Registrar seña o anticipo'}</h3>
         <div class="fila-campos">${campo({ nombre: 'importe', etiqueta: 'Importe recibido', requerido: true, attrs: 'inputmode="decimal"', valor: t.saldo ? (t.saldo / 100).toFixed(t.saldo % 100 ? 2 : 0).replace('.', ',') : '' })}
           ${campo({ nombre: 'medio', etiqueta: 'Medio de pago', tipo: 'select', requerido: true, opciones: [['', 'Elegí…'], ...Object.entries(MEDIOS)] })}
           </div><details class="mas"><summary>Referencia y nota (opcional)</summary><div class="mas__cuerpo">${campo({ nombre: 'referencia', etiqueta: 'Referencia', placeholder: 'N.º de operación o comprobante' })}${campo({ nombre: 'nota', etiqueta: 'Nota' })}</div></details>
-        <p class="muted small">Si el botón tarda, no lo toques dos veces: el sistema evita registrar el mismo pago dos veces.</p>
-        <button class="btn btn-primario" type="submit">${icono('dinero')}Revisar cobro</button></form></div>` : ''}
+        <p class="muted small" data-estado-pago>${pendiente ? 'Este cobro pudo haberse guardado. Revisá y verificá la operación original antes de registrar otro.' : 'Si el botón tarda, no lo toques dos veces: el sistema evita registrar el mismo pago dos veces.'}</p>
+        <button class="btn btn-primario" type="submit">${icono('dinero')}<span data-texto-pago>${pendiente ? 'Revisar y verificar cobro' : 'Revisar cobro'}</span></button></form></div>` : ''}
       <div class="panel"><div class="panel__cab"><h3>Movimientos</h3></div>
         ${v.cuenta.length ? `<ul class="lista">${v.cuenta.map((m) => `<li><div class="fila"><span class="fila__izq"><strong>${esc(TIPO[m.tipo])}${m.tipo === 'anulacion' ? ' de ' + esc((TIPO[m.anula_tipo] || '').toLowerCase()) : ''}</strong>${m.medio ? `<span class="muted">${esc(MEDIOS[m.medio])}</span>` : ''}${anulados.has(m.id) ? chip('Anulado', 'rojo', 'ban') : ''}</span><strong class="num">${pesos(m.importe)}</strong></div>
           <p class="small muted">${esc(fechaHora(m.fecha))}${m.referencia ? ' · ' + esc(m.referencia) : ''}${m.motivo ? ' · ' + esc(m.motivo) : ''}</p>
@@ -899,7 +907,46 @@ export function seccionCobros(v, app) {
         if (r.ok) acc(app, () => post(`/api/visitas/${v.id}/liquidar`, {}), 'Liquidación creada.');
       });
       const fp = raiz.querySelector('#f-pago');
-      if (fp) alEnviar(fp, async (d) => { if(!await revisarPago({importe:d.importe,medio:d.medio,destino:`Orden N.º ${v.numero} · ${v.vehiculo.patente} · ${v.contacto_nombre||'Sin contacto'}`,efecto:t.liquidado?'Registra el pago en la cuenta y en Caja. No entrega el vehículo.':'Registra un anticipo hasta el importe autorizado. La orden sigue sin liquidar.'}))return false; const r = await post(`/api/visitas/${v.id}/pagos`, d, { idempotencia: fp.dataset.clave }); toast(r.repetido ? 'Ese pago ya había quedado registrado: no se duplicó.' : 'Pago registrado.'); app.recargar(); });
+      if (fp) {
+        const bloquearPendiente = () => {
+          if (!pendiente) return;
+          for (const k of ['importe', 'medio', 'referencia', 'nota']) {
+            const el = fp.elements[k];
+            if (el) { el.value = pendiente.cuerpo[k] || ''; el.disabled = true; }
+          }
+          fp.dataset.clave = pendiente.clave; fp.dataset.sucio = '1';
+          fp.querySelector('[data-estado-pago]').textContent = 'Este cobro pudo haberse guardado. Revisá y verificá la operación original antes de registrar otro.';
+          fp.querySelector('[data-texto-pago]').textContent = 'Revisar y verificar cobro';
+        };
+        const desbloquearPago = () => {
+          for (const k of ['importe', 'medio', 'referencia', 'nota']) if (fp.elements[k]) fp.elements[k].disabled = false;
+          fp.querySelector('[data-estado-pago]').textContent = 'Si el botón tarda, no lo toques dos veces: el sistema evita registrar el mismo pago dos veces.';
+          fp.querySelector('[data-texto-pago]').textContent = 'Revisar cobro';
+        };
+        bloquearPendiente();
+        alEnviar(fp, async (d) => {
+          const reintento = !!pendiente;
+          const cuerpo = pendiente ? pendiente.cuerpo : d;
+          if (!await revisarPago({ importe: cuerpo.importe, medio: cuerpo.medio, destino: `Orden N.º ${v.numero} · ${v.vehiculo.patente} · ${v.contacto_nombre || 'Sin contacto'}`, efecto: reintento ? 'Verifica la operación original. Si no se había guardado, la registra una sola vez.' : t.liquidado ? 'Registra el pago en la cuenta y en Caja. No entrega el vehículo.' : 'Registra un anticipo hasta el importe autorizado. La orden sigue sin liquidar.' })) return false;
+          if (!reintento) {
+            const op = { clave: fp.dataset.clave, cuerpo };
+            try { guardarCobro(storage, identidad, op); pendiente = op; bloquearPendiente(); }
+            catch { throw new Error('No se pudo proteger este cobro en la pestaña. No se envió; revisá el acceso al almacenamiento del navegador.'); }
+          }
+          let r;
+          try {
+            r = await post(`/api/visitas/${v.id}/pagos`, cuerpo, { idempotencia: pendiente.clave });
+          } catch (err) {
+            if (reintento || err.datos?.guardadoSinConfirmar || err.estado === 408 || err.estado >= 500) bloquearPendiente();
+            else { borrarCobro(storage, identidad, pendiente.clave); pendiente = null; desbloquearPago(); }
+            throw err;
+          }
+          try { borrarCobro(storage, identidad, pendiente.clave); pendiente = null; }
+          catch { bloquearPendiente(); throw new Error('El servidor confirmó el pago, pero no se pudo limpiar el aviso local. Revisá los movimientos antes de continuar.'); }
+          toast(r.repetido ? `El pago de la orden ${v.numero} ya estaba registrado: no se duplicó.` : `Pago de la orden ${v.numero} registrado.`);
+          if (fp.isConnected) app.recargar();
+        });
+      }
       raiz.querySelectorAll('[data-anular-mov]').forEach((b) => b.addEventListener('click', async () => {
         const r = await confirmar({ titulo: 'Anular el movimiento', texto: 'El movimiento original se conserva y se agrega una anulación que lo compensa.', aceptar: 'Anular', peligro: true, pedir: { etiqueta: 'Motivo de la anulación' } });
         if (r.ok) acc(app, () => post(`/api/movimientos/${b.dataset.anularMov}/anular`, { motivo: r.valor }), 'Movimiento anulado.');
