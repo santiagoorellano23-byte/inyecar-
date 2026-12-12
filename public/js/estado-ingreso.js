@@ -1,6 +1,6 @@
-import {api,get} from './api.js?v=0.7.2';
-import {esc,fechaHora,toast,confirmar} from './ui.js?v=0.7.2';
-import {ic} from './diseno.js?v=0.7.2';
+import {api,get} from './api.js?v=0.8.0';
+import {esc,fechaHora,toast,confirmar} from './ui.js?v=0.8.0';
+import {ic} from './diseno.js?v=0.8.0';
 
 export const NOMBRES_FOTO={tablero:'Tablero',exterior:'Exterior',detalle:'Detalle de daño previo'};
 const falla=mensaje=>Object.assign(new Error(mensaje),{campo:'fotosIngreso'});

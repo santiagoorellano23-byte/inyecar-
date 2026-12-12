@@ -1,12 +1,12 @@
 // Arranque del panel: sesión, navegación, rutas, ayuda contextual y aviso de cambios sin guardar.
-import { api, get, post, configurarApi } from './api.js?v=0.7.2';
-import { esc, icono, toast, confirmar, hayCambiosSinGuardar, fijarZona, campo, alEnviar } from './ui.js?v=0.7.2';
-import { abrirAyuda } from './ayuda.js?v=0.7.2';
-import { selectorTema, enlazarTema, aplicarTema } from './tema.js?v=0.7.2';
-import { ic } from './diseno.js?v=0.7.2';
-import { borrarBorrador } from './recepcion-modelo.js?v=0.7.2';
-import { entrada, detenerMovimiento } from './movimiento.js?v=0.7.2';
-import { islaHTML, enlazarIsla, colocarIndicador } from './isla.js?v=0.7.2';
+import { api, get, post, configurarApi } from './api.js?v=0.8.0';
+import { esc, icono, toast, confirmar, hayCambiosSinGuardar, fijarZona, campo, alEnviar } from './ui.js?v=0.8.0';
+import { abrirAyuda } from './ayuda.js?v=0.8.0';
+import { selectorTema, enlazarTema, aplicarTema } from './tema.js?v=0.8.0';
+import { ic } from './diseno.js?v=0.8.0';
+import { borrarBorrador } from './recepcion-modelo.js?v=0.8.0';
+import { entrada, detenerMovimiento } from './movimiento.js?v=0.8.0';
+import { islaHTML, enlazarIsla, colocarIndicador } from './isla.js?v=0.8.0';
 
 // [patrón, módulo, permiso, sección del menú]
 const RUTAS = [
@@ -195,6 +195,9 @@ function pantallaIngreso(mensaje) {
 
 async function mostrar({ conservarScroll = false } = {}) {
   recordarVista();
+  // La vista que se va (o que se vuelve a dibujar tras un guardado) conserva sus borradores antes de reemplazarse.
+  try { app.alRedibujar?.(); } catch { /* sin borrador: queda el aviso de cambios sin guardar */ }
+  app.alRedibujar = null; app.conservarAlNavegar = null;
   const renderId=++turnoRender;
   const r = interpretar();
   if (!r) { location.replace('#/hoy'); return; }
@@ -227,7 +230,7 @@ async function mostrar({ conservarScroll = false } = {}) {
   }
   if (!conservarScroll) main.setAttribute('aria-busy', 'true');
   try {
-    const mod = await import(`./views/${r.modulo}.js?v=0.7.2`);
+    const mod = await import(`./views/${r.modulo}.js?v=0.8.0`);
     const v = await mod.default({ params: r.params, query: r.query, app });
     if(renderId!==turnoRender) return;
     if (!v) { main.removeAttribute('aria-busy'); return; }
@@ -273,6 +276,8 @@ async function mostrar({ conservarScroll = false } = {}) {
 // Aviso de cambios sin guardar al navegar dentro del panel o cerrar la pestaña.
 window.addEventListener('hashchange', async () => {
   if (saltarAviso) { saltarAviso = false; hashAnterior = location.hash; return; }
+  // Dentro de la misma orden, cambiar de etapa guarda lo escrito como borrador en vez de preguntar.
+  if (hayCambiosSinGuardar() && app.conservarAlNavegar?.(location.hash)) { hashAnterior = location.hash; mostrar(); return; }
   if (hayCambiosSinGuardar()) {
     const destino = location.hash;
     saltarAviso = true;

@@ -1,62 +1,80 @@
-// Orden (diseño final): cabecera A con la tarjeta grafito (marca, patente, vehículo, cliente, cinco etapas, estado,
-// bloqueos, responsable y retiro) e interior B: «Ahora» con la sección que corresponde atender o la pedida por el
-// enlace, el dinero según permisos y «Toda la orden» con las demás secciones desplegables. Las secciones y sus
-// acciones son las de visita-partes.js: mismos servicios, permisos y validaciones del servidor.
-import { get, post, put, claveDeEnvio } from '../api.js?v=0.7.2';
-import { esc, chipSituacion, cuando, fecha, km, pesos, campo, alEnviar, toast, confirmar, hayCambiosSinGuardar } from '../ui.js?v=0.7.2';
-import { seccionRevision, seccionPresupuesto, seccionTrabajo, seccionControl, seccionCobros, seccionArchivos } from './visita-partes.js?v=0.7.2';
-import { resumenOrden } from '../orden-presentacion.js?v=0.7.2';
-import { vistaEstadoIngreso } from '../estado-ingreso.js?v=0.7.2';
-import { ic, placa, logoMarca, cabecera, ETAPAS_ORDEN } from '../diseno.js?v=0.7.2';
+// Orden (0.8, «Rediseño de la orden»): encabezado compacto con la patente como protagonista, seguimiento de cinco
+// etapas (hecha, actual, bloqueada, con borrador) separado de la etapa elegida, contenido de la etapa, contexto
+// (próxima acción, pendientes, dinero, documentos, actividad) y una barra con la acción principal. La barra no llama
+// a la API: acciona el mismo control de la sección, con sus permisos, confirmaciones e idempotencia.
+// Las secciones son las de visita-partes.js; las rutas de siempre (#/visitas/:id/:seccion) siguen abriendo.
+import { get, post, put, claveDeEnvio } from '../api.js?v=0.8.0';
+import { esc, chipSituacion, cuando, fecha, fechaHora, km, pesos, campo, alEnviar, toast, confirmar, hayCambiosSinGuardar } from '../ui.js?v=0.8.0';
+import { seccionRevision, seccionPresupuesto, seccionTrabajo, seccionEntrega, seccionArchivos } from './visita-partes.js?v=0.8.0';
+import { resumenOrden } from '../orden-presentacion.js?v=0.8.0';
+import { vistaEstadoIngreso } from '../estado-ingreso.js?v=0.8.0';
+import { ic, placa, logoMarca, ibtn, ETAPAS_ORDEN } from '../diseno.js?v=0.8.0';
+import { guardarBorradores, listarBorradores, restaurarBorradores, limpiarAlGuardar } from '../borradores-orden.js?v=0.8.0';
 
-// [ruta, título, ícono]. Las rutas son las de siempre (#/visitas/:id/:seccion).
-const SECCIONES = [['resumen', 'Resumen', 'description'], ['revision', 'Revisión', 'search'], ['presupuesto', 'Presupuesto y autorizaciones', 'receipt_long'], ['trabajo', 'Trabajos', 'build'], ['repuestos', 'Repuestos', 'inventory_2'], ['control', 'Control y entrega', 'task_alt'], ['cobros', 'Dinero', 'payments'], ['archivos', 'Archivos y mensajes', 'photo_library'], ['historial', 'Historial', 'history']];
-const ETAPA = { revision: 1, presupuesto: 2, autorizacion: 2, repuesto: 3, trabajo: 3, control: 3, controlada: 3, lista: 4 };
+// Rutas por etapa. Trabajo incluye Repuestos y Entrega incluye Cobros: comparten pantalla.
 const DESTINOS_ETAPA = ['resumen', 'revision', 'presupuesto', 'trabajo', 'control'];
-const ICONOS_ETAPA = ['directions_car', 'search', 'receipt_long', 'build', 'task_alt'];
-// Sección abierta en «Toda la orden», por orden: se conserva al guardar y recargar la pantalla.
-const abiertas = new Map();
+const ICONOS_ETAPA = ['directions_car', 'search', 'receipt_long', 'build', 'key'];
+const ETAPA_DE_RUTA = { resumen: 0, revision: 1, presupuesto: 2, trabajo: 3, repuestos: 3, control: 4, cobros: 4 };
+const RUTAS = ['resumen', 'revision', 'presupuesto', 'trabajo', 'repuestos', 'control', 'cobros', 'archivos', 'historial'];
+// Etapa real según la situación que calcula el servidor. Control, comprobado y listo son parte del cierre.
+const ETAPA = { revision: 1, presupuesto: 2, autorizacion: 2, repuesto: 3, trabajo: 3, control: 4, controlada: 4, lista: 4 };
+const resp = (l) => l.respuesta?.respuesta || (l.autorizada_ingreso ? 'autoriza' : null);
+const pl = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 
-// Próximo paso real: texto, sección y acción simple cuando corresponde. Sin permiso no hay botón.
-function proximoPaso(v, app) {
-  const s = v.situacion;
-  const ir = (sec, texto) => ({ texto, sec });
-  const mapa = {
-    revision: app.puede('revision.registrar') ? ir('revision', 'Registrar la revisión') : null,
-    presupuesto: app.puede('presupuesto.preparar') ? ir('presupuesto', 'Preparar presupuesto') : null,
-    autorizacion: app.puede('presupuesto.respuesta') ? ir('presupuesto', 'Registrar respuesta') : null,
-    repuesto: app.puede('repuestos.gestionar') ? ir('repuestos', 'Ver repuestos') : null,
-    trabajo: app.puede('trabajo.ejecutar') ? ir('trabajo', 'Registrar avance') : null,
-    control: app.puede('control.registrar') ? ir('control', 'Comprobar el resultado') : null,
-    controlada: app.puede('visita.lista') ? { texto: 'Marcar listo para retirar', accion: 'lista', sec: 'control' } : null,
-    lista: /Liquidar|Cobrar/.test(s.paso) && app.puede('caja.registrar') ? ir('cobros', /Liquidar/.test(s.paso) ? 'Liquidar' : 'Registrar pago')
-      : app.puede('visita.entregar') ? ir('control', 'Registrar entrega') : null
+const seccionNatural = (v, app) => ({ revision: 'revision', presupuesto: 'presupuesto', autorizacion: 'presupuesto', repuesto: 'trabajo', trabajo: 'trabajo', control: 'control', controlada: 'control', lista: 'control' })[v.situacion.clave] || 'resumen';
+
+// Quién puede hacer lo que sigue, cuando el usuario actual no puede.
+function quienPuede(v, app) {
+  const k = v.situacion.clave;
+  const permiso = { revision: 'revision.registrar', presupuesto: 'presupuesto.preparar', autorizacion: 'presupuesto.respuesta', repuesto: 'repuestos.gestionar', trabajo: 'trabajo.ejecutar', control: 'control.registrar', controlada: 'visita.lista', lista: 'visita.entregar' }[k];
+  const yo = app.sesion.usuario;
+  const ajena = yo.rol === 'mecanico' && v.responsable_id && v.responsable_id !== yo.id && ['revision', 'trabajo', 'control'].includes(k);
+  if (permiso && app.puede(permiso) && !ajena) return '';
+  return ({ revision: 'Depende del mecánico asignado o el dueño', trabajo: 'Depende del mecánico asignado o el dueño', control: 'Depende del mecánico asignado o el dueño', presupuesto: 'Lo prepara recepción o administración', autorizacion: 'Lo registra recepción o administración', repuesto: 'Lo gestiona recepción o administración' })[k] || 'Depende de otro integrante del taller';
+}
+
+// Estado de cada etapa: hecha, actual, bloqueada, salteada o abierta. «Elegida» es otra cosa: solo es la que se ve.
+function estadoEtapas(v, e) {
+  const lineas = (v.presupuesto?.lineas || []).filter((l) => l.estado === 'vigente');
+  const autorizadas = lineas.filter((l) => resp(l) === 'autoriza');
+  const sinResp = lineas.filter((l) => !resp(l)).length;
+  const porHacer = autorizadas.filter((l) => !l.realizado_at).length + v.tareas.filter((t) => t.estado === 'pendiente').length;
+  const hayTrabajo = autorizadas.length > 0 || v.tareas.length > 0;
+  return ETAPAS_ORDEN.map((nombre, i) => {
+    if (v.anulada_at) return { clase: 'x', txt: 'interrumpida' };
+    if (v.entregada_at || i < e) {
+      if (i === 1 && !v.revision && !(v.hallazgos || []).length) return { clase: 'salteada', txt: 'sin registrar' };
+      return { clase: 'hecha', txt: 'completada' };
+    }
+    if (i === e) {
+      const n = i === 2 ? sinResp : i === 3 ? porHacer : 0;
+      return { clase: 'actual', txt: 'etapa actual', n: n || '', alerta: i === 4 };
+    }
+    if ((i === 3 && !hayTrabajo) || i === 4) return { clase: 'bloqueada', txt: i === 3 ? 'bloqueada: sin trabajos autorizados' : 'bloqueada: faltan trabajos' };
+    return { clase: 'abierta', txt: 'pendiente' };
+  });
+}
+
+// Silueta lateral genérica: es decoración, no representa el modelo real.
+const SILUETA = `<svg class="ov-silueta" viewBox="0 0 400 130" aria-hidden="true" focusable="false"><ellipse cx="200" cy="118" rx="190" ry="7" class="ov-s-sombra"/><path class="ov-s-cuerpo" d="M22 92c-6-2-8-8-6-15l6-15c3-6 9-9 16-10l60-8 52-30c10-6 20-8 31-8h76c13 0 25 4 35 11l40 27 42 6c12 2 20 10 21 22v12c0 6-4 10-10 10H22z"/><path class="ov-s-vidrio" d="M118 50l40-25c8-5 16-7 25-7h24v32zM217 18h40c10 0 19 3 27 9l28 21v2H217z"/><circle cx="96" cy="100" r="24" class="ov-s-rueda"/><circle cx="96" cy="100" r="11" class="ov-s-llanta"/><circle cx="308" cy="100" r="24" class="ov-s-rueda"/><circle cx="308" cy="100" r="11" class="ov-s-llanta"/><path class="ov-s-luz" d="M30 66h30M352 70h24"/></svg>`;
+
+// Ingreso: tarjeta grafito con el vehículo y lo registrado al recibirlo; el detalle es el de siempre.
+function vistaIngreso(v, app) {
+  const ve = v.vehiculo;
+  const lectura = v.lecturas[0];
+  const kmTxt = !lectura ? 'Sin lectura' : lectura.km == null ? 'No se pudo leer' : km(lectura.km);
+  const sub = [ve.anio, ve.color, v.contacto_nombre].filter(Boolean).map(esc).join(' · ');
+  const base = resumenOrden(v, app);
+  return {
+    html: `<section class="ov-ing" aria-label="Vehículo recibido">
+      <div class="ov-ing-cab">${logoMarca(ve.marca)}<div><b>${esc([ve.marca, ve.modelo, ve.version_txt].filter(Boolean).join(' ') || 'Vehículo sin datos')}</b>${sub ? `<small>${sub}</small>` : ''}</div></div>
+      ${SILUETA}
+      <div class="ov-ing-pie">${placa(ve.patente, { grande: true })}
+        <dl><div><dt>Kilometraje</dt><dd>${esc(kmTxt)}${lectura?.km == null && lectura?.explicacion ? `<small>${esc(lectura.explicacion)}</small>` : ''}</dd></div><div><dt>Ingreso</dt><dd>${esc(fechaHora(v.ingreso_at))}</dd></div></dl>
+        <span class="ov-ing-ok">${ic('check')}Ingreso registrado</span></div>
+    </section>${base.html}`,
+    enlazar: base.enlazar
   };
-  return mapa[s.clave] || null;
-}
-const seccionNatural = (v, app) => ({ revision: 'revision', presupuesto: 'presupuesto', autorizacion: 'presupuesto', repuesto: 'repuestos', trabajo: 'trabajo', control: 'control', controlada: 'control', lista: /Liquidar|Cobrar/.test(v.situacion.paso) && app.puede('ver.dinero') ? 'cobros' : 'control' })[v.situacion.clave] || 'resumen';
-
-function resumenDe(v, k, dinero) {
-  const t = v.totales;
-  if (k === 'resumen') return [v.motivo, v.adjuntos.length ? `${v.adjuntos.length} archivo${v.adjuntos.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
-  if (k === 'revision') return v.revision ? `${v.hallazgos.length} hallazgo${v.hallazgos.length === 1 ? '' : 's'}` : v.tipo === 'service' ? 'Service: según plantilla' : 'Sin registrar';
-  if (k === 'presupuesto') { const n = v.presupuesto?.lineas?.length || 0; return n ? `${n} línea${n === 1 ? '' : 's'}${dinero && t ? ' · autorizado ' + pesos(t.autorizado) : ''}` : 'Sin presupuesto'; }
-  if (k === 'trabajo') { const h = v.tareas.filter((x) => x.estado === 'hecho').length; return v.tareas.length ? `${h} de ${v.tareas.length} tareas realizadas` : 'Sin tareas'; }
-  if (k === 'repuestos') return v.repuestos.length ? `${v.repuestos.length} repuesto${v.repuestos.length === 1 ? '' : 's'}` : 'Sin repuestos';
-  if (k === 'control') return v.entregada_at ? 'Entregado ' + fecha(v.entregada_at) : v.controles.some((c) => c.vigente) ? 'Comprobado' : 'Pendiente';
-  if (k === 'cobros') return !t ? '' : t.liquidado ? (t.saldo > 0 ? 'Saldo ' + pesos(t.saldo) : t.aFavor ? 'A favor ' + pesos(t.aFavor) : 'Sin saldo') : 'Saldo al liquidar';
-  if (k === 'archivos') return `${v.adjuntos.length} archivo${v.adjuntos.length === 1 ? '' : 's'} · ${v.documentos.length} documento${v.documentos.length === 1 ? '' : 's'}`;
-  if (k === 'historial') return `${v.actividad.length} evento${v.actividad.length === 1 ? '' : 's'}`;
-  return '';
-}
-
-// Cinco dimensiones de dinero que nunca se mezclan; el saldo existe recién al liquidar.
-function dineroTira(t) {
-  if (!t) return '';
-  const saldo = !t.liquidado ? '<span class="sindato">Se fija al liquidar</span>' : t.aFavor ? 'A favor ' + esc(pesos(t.aFavor)) : esc(pesos(t.saldo));
-  return `<dl class="dinero-tira" aria-label="Dinero de esta orden"><div class="dc"><dt>Autorizado</dt><dd>${esc(pesos(t.autorizado))}</dd></div><div class="dc"><dt>Realizado</dt><dd>${esc(pesos(t.realizado))}</dd></div>
-    <div class="dc"><dt>Liquidado</dt><dd>${t.liquidado ? esc(pesos(t.liquidado)) : '<span class="sindato">Al liquidar</span>'}</dd></div><div class="dc"><dt>Cobrado</dt><dd>${esc(pesos(t.cobrado))}</dd></div>
-    <div class="dc saldo"><dt>Saldo</dt><dd>${saldo}</dd></div></dl>`;
 }
 
 function planificacion(v, app, usuarios) {
@@ -69,6 +87,38 @@ function planificacion(v, app, usuarios) {
       <button class="btn btn-primario" type="submit">${ic('check')}Guardar cambios</button></form></div></details>`;
 }
 
+// Acción principal según la situación real: [selector del control de la sección, verbo]. El primero presente gana.
+function accionesPrincipales(v, app) {
+  const t = v.totales;
+  const lineas = (v.presupuesto?.lineas || []).filter((l) => l.estado === 'vigente');
+  const sinLiq = lineas.filter((l) => resp(l) === 'autoriza' && l.realizado_at && !l.cargo_id).reduce((s, l) => s + l.importe, 0);
+  return ({
+    revision: [['[data-editar-rev]', v.revision ? 'Nueva versión de la revisión' : 'Registrar revisión'], ['[data-nuevo-hallazgo]', 'Agregar hallazgo']],
+    presupuesto: [['[data-agregar]', 'Preparar presupuesto']],
+    autorizacion: [['[data-abrir-respuesta]', 'Registrar respuesta']],
+    repuesto: [['[data-etapa][data-a="pedido"]', 'Registrar pedido'], ['[data-etapa][data-a="llego"]:not(.btn-texto)', 'Registrar llegada'], ['[data-etapa][data-a="colocado"]', 'Registrar colocación']],
+    trabajo: [['[data-etapa][data-a="colocado"]', 'Registrar colocación'], ['[data-realizado]:not([disabled])', 'Marcar realizado'], ['[data-tarea][data-e="hecho"]', 'Ir a las tareas', 'ir'], ['#f-producto', 'Registrar producto usado', 'form']],
+    control: [['#f-control', 'Registrar control', 'form']],
+    controlada: [['[data-lista]', 'Marcar listo para retirar']],
+    lista: [['[data-liquidar]:not([disabled])', app.puede('ver.dinero') && sinLiq ? `Liquidar ${pesos(sinLiq)}` : 'Liquidar'], ['#f-pago', t?.liquidado ? 'Registrar pago' : 'Registrar anticipo', 'form'], ['#f-entrega', 'Registrar entrega', 'form']]
+  })[v.situacion.clave] || [];
+}
+
+function resumenBarra(v, app) {
+  const lineas = (v.presupuesto?.lineas || []).filter((l) => l.estado === 'vigente');
+  const aut = lineas.filter((l) => resp(l) === 'autoriza');
+  const t = v.totales;
+  const k = v.situacion.clave;
+  if (k === 'autorizacion') { const n = lineas.filter((l) => !resp(l)).length; return [`${n} sin respuesta`, 'Respuesta por concepto']; }
+  if (k === 'presupuesto') return ['Sin presupuesto', 'Guardar no autoriza'];
+  if (k === 'revision') return [v.revision ? `Revisión · versión ${v.revision.version_num}` : 'Revisión sin registrar', pl((v.hallazgos || []).length, 'hallazgo', 'hallazgos')];
+  if (k === 'repuesto' || k === 'trabajo') return [`Realizado ${aut.filter((l) => l.realizado_at).length} de ${aut.length}`, v.repuestos.some((r) => r.etapa !== 'colocado') ? pl(v.repuestos.filter((r) => r.etapa !== 'colocado').length, 'repuesto sin colocar', 'repuestos sin colocar') : 'Llegó no es colocado'];
+  if (k === 'control') return ['Falta comprobar', 'Control del resultado'];
+  if (k === 'controlada') return ['Resultado comprobado', 'Listo no es entregado'];
+  if (k === 'lista') return [!app.puede('ver.dinero') || !t ? 'Listo para retirar' : !t.liquidado ? 'Saldo sin fijar' : t.saldo > 0 ? `Saldo ${pesos(t.saldo)}` : 'Sin saldo', 'Listo no es entregado'];
+  return [v.situacion.texto, ''];
+}
+
 export default async function visita({ params, app }) {
   const pedidos = [get(`/api/visitas/${params.id}`), get('/api/catalogos'), app.puede('stock.ver') ? get('/api/articulos') : Promise.resolve({ articulos: [] }), app.puede('stock.ver') ? get('/api/proveedores') : Promise.resolve({ proveedores: [] }), app.puede('avisos.preparar') ? get(`/api/avisos?visitaId=${params.id}`) : Promise.resolve({ avisos: [] }), get('/api/usuarios')];
   const [{ visita: v }, cat, { articulos }, { proveedores }, { avisos }, { usuarios }] = await Promise.all(pedidos);
@@ -77,111 +127,131 @@ export default async function visita({ params, app }) {
   if (dinero && app.puede('calculadora.usar')) { const calculo = await get('/api/calculadora?horas=1'); cat.valorHora = calculo.valorHora; }
   cat.articulos = articulos;
   const cerrada = !!(v.entregada_at || v.anulada_at);
-  const visibles = SECCIONES.filter(([k]) => k !== 'cobros' || dinero);
-  const pedida = visibles.find((s) => s[0] === params.seccion)?.[0];
-  const natural = cerrada ? 'resumen' : seccionNatural(v, app);
-  const ahora = pedida || natural;
-  const paso = cerrada ? null : proximoPaso(v, app);
-
-  // Cada sección se arma con su función de siempre; la de «Ahora» y la abierta en «Toda la orden».
-  const actividad = `<details class="desp"><summary>${ic('history')}Actividad de la orden (${v.actividad.length})</summary><div class="desp-c"><ol class="tiempo">${v.actividad.map((a) => `<li><time>${esc(cuando(a.fecha))}</time><span class="li-t"><b>${esc(a.accion)}</b><small>${esc(a.por || '')}${a.detalle ? ' · ' + esc(a.detalle) : ''}</small></span></li>`).join('')}</ol></div></details>`;
-  const parteDe = (sec) => {
-    let p = null;
-    if (sec === 'resumen') p = resumenOrden(v, app);
-    else if (sec === 'revision') p = seccionRevision(v, app);
-    else if (sec === 'presupuesto') p = seccionPresupuesto(v, app, cat);
-    else if (sec === 'trabajo' || sec === 'repuestos') p = seccionTrabajo(v, app, cat, articulos.filter((a) => a.activo), { soloRepuestos: sec === 'repuestos' });
-    else if (sec === 'control') p = seccionControl(v, app);
-    else if (sec === 'cobros' && dinero) p = seccionCobros(v, app);
-    else if (sec === 'archivos') p = seccionArchivos(v, app, avisos);
-    else if (sec === 'historial') p = { html: `${vistaEstadoIngreso(v)}<section class="bloque"><h2>Historial y notas del equipo</h2>${app.puede('adjuntos.subir') && !cerrada && (app.sesion.usuario.rol !== 'mecanico' || !v.responsable_id || v.responsable_id === app.sesion.usuario.id) ? `<form class="form" id="f-nota" novalidate>${campo({ nombre: 'texto', etiqueta: 'Nota interna', tipo: 'textarea', requerido: true, attrs: 'maxlength="1000"', ayuda: 'Solo para el equipo del taller. No agrega trabajos, cargos ni autorizaciones.' })}<button class="btn btn-primario" type="submit">Guardar nota</button></form>` : ''}</section>`, enlazar(raiz) { const f = raiz.querySelector('#f-nota'); if (f) alEnviar(f, async (d) => { await post(`/api/visitas/${v.id}/notas`, d, { idempotencia: claveDeEnvio(f) }); delete f.dataset.sucio; toast('Nota guardada en el historial.'); app.recargar(); }); } };
-    if (p && sec === 'control') p.html += vistaEstadoIngreso(v);
-    if (p && sec === 'archivos') p.html = vistaEstadoIngreso(v) + p.html;
-    if (p && ['archivos', 'historial'].includes(sec)) p.html += actividad;
-    return p;
-  };
-  const parteAhora = parteDe(ahora);
-  // Trabajos y Repuestos comparten formulario: no se muestran los dos a la vez.
-  const comparte = (k) => ['trabajo', 'repuestos'].includes(k) && ['trabajo', 'repuestos'].includes(ahora);
-  const resto = visibles.filter(([k]) => k !== ahora && !comparte(k));
-  const abierta = resto.some(([k]) => k === abiertas.get(v.id)) ? abiertas.get(v.id) : '';
-
+  const natural = cerrada ? (v.entregada_at ? 'control' : 'resumen') : seccionNatural(v, app);
+  const ruta = RUTAS.includes(params.seccion) && (params.seccion !== 'cobros' || dinero) ? params.seccion : natural;
+  const elegida = ETAPA_DE_RUTA[ruta] ?? -1;
   const e = v.anulada_at ? -1 : v.entregada_at ? 5 : ETAPA[v.situacion.clave] ?? 1;
-  const etapaTxt = v.anulada_at ? 'Orden anulada: el recorrido se interrumpió' : v.entregada_at ? 'Entregado: recorrido completo' : `Etapa actual: ${ETAPAS_ORDEN[e]}, ${e + 1} de 5`;
-  const auto = [v.vehiculo.marca, v.vehiculo.modelo].filter(Boolean).join(' ') || 'Vehículo sin datos';
-  const detalleAuto = [v.vehiculo.version_txt, v.vehiculo.anio].filter(Boolean).join(' · ');
-  const bloqueos = v.operacion?.bloqueos || [];
-  const bloqueosEnOtraSeccion = bloqueos.filter((b) => b.seccion !== ahora);
-  const tituloAhora = cerrada ? (v.anulada_at ? 'Orden anulada' : 'Orden entregada') : ahora === natural ? 'Ahora: ' + (paso?.texto || v.situacion.texto).toLowerCase() : SECCIONES.find((s) => s[0] === ahora)[1];
-  const icAhora = cerrada ? (v.anulada_at ? 'block' : 'history') : SECCIONES.find((s) => s[0] === ahora)[2];
-  const indicacionAhora = paso ? v.situacion.paso : ({ autorizacion: 'La respuesta del cliente la registra recepción o administración.', presupuesto: 'El presupuesto lo prepara recepción o administración.' })[v.situacion.clave] || v.situacion.paso;
-  const etapaSeleccionada = ({ resumen: 0, revision: 1, presupuesto: 2, trabajo: 3, repuestos: 3, control: 4, cobros: 4 })[ahora];
+  const estados = estadoEtapas(v, e);
+  const borradores = listarBorradores(app, v.id);
+  const conBorrador = new Set(borradores.map((b) => b.etapa));
+  const quien = cerrada ? '' : quienPuede(v, app);
 
+  const actividadLista = (lista) => `<ol class="tiempo">${lista.map((a) => `<li><time>${esc(cuando(a.fecha))}</time><span class="li-t"><b>${esc(a.accion)}</b><small>${esc(a.por || '')}${a.detalle ? ' · ' + esc(a.detalle) : ''}</small></span></li>`).join('')}</ol>`;
+  let parte;
+  if (ruta === 'resumen') parte = vistaIngreso(v, app);
+  else if (ruta === 'revision') parte = seccionRevision(v, app);
+  else if (ruta === 'presupuesto') parte = seccionPresupuesto(v, app, cat);
+  else if (ruta === 'trabajo' || ruta === 'repuestos') parte = seccionTrabajo(v, app, cat, articulos.filter((a) => a.activo), { soloRepuestos: ruta === 'repuestos' });
+  else if (ruta === 'control' || ruta === 'cobros') parte = seccionEntrega(v, app);
+  else if (ruta === 'archivos') { parte = seccionArchivos(v, app, avisos); parte.html = vistaEstadoIngreso(v) + parte.html + `<section class="bloque"><h2>Actividad de la orden</h2>${actividadLista(v.actividad)}</section>`; }
+  else parte = { html: `<section class="bloque"><h2>Historial de la orden</h2>${actividadLista(v.actividad)}</section><section class="bloque"><h2>Notas del equipo</h2>${app.puede('adjuntos.subir') && !cerrada && (app.sesion.usuario.rol !== 'mecanico' || !v.responsable_id || v.responsable_id === app.sesion.usuario.id) ? `<form class="form" id="f-nota" novalidate>${campo({ nombre: 'texto', etiqueta: 'Nota interna', tipo: 'textarea', requerido: true, attrs: 'maxlength="1000"', ayuda: 'Solo para el equipo del taller. No agrega trabajos, cargos ni autorizaciones.' })}<button class="btn btn-primario" type="submit">Guardar nota</button></form>` : '<p class="muted">Solo consulta.</p>'}</section>${vistaEstadoIngreso(v)}`, enlazar(raiz) { const f = raiz.querySelector('#f-nota'); if (f) alEnviar(f, async (d) => { await post(`/api/visitas/${v.id}/notas`, d, { idempotencia: claveDeEnvio(f) }); delete f.dataset.sucio; toast('Nota guardada en el historial.'); app.recargar(); }); } };
+
+  const auto = [v.vehiculo.marca, v.vehiculo.modelo, v.vehiculo.version_txt].filter(Boolean).join(' ') || 'Vehículo sin datos';
+  const bloqueos = cerrada ? [] : v.operacion?.bloqueos || [];
+  const etapaTxt = v.anulada_at ? 'Orden anulada: el recorrido se interrumpió' : v.entregada_at ? 'Entregado: recorrido completo' : `Etapa actual: ${ETAPAS_ORDEN[e]}, ${e + 1} de 5`;
+  const proxTxt = v.anulada_at ? `Anulada: ${v.anulada_motivo || ''}. Se conserva todo; solo consulta.` : v.entregada_at ? `Entregado ${cuando(v.entregada_at)}. Queda en el historial.` : v.situacion.paso;
+  const irNatural = !cerrada && ETAPA_DE_RUTA[natural] !== elegida ? `<a class="btn btn-primario btn-full" href="#/visitas/${v.id}/${natural}">Ver ${esc(ETAPAS_ORDEN[ETAPA_DE_RUTA[natural]].toLowerCase())}</a>` : '';
+  const t = v.totales;
+  const saldoTxt = !t ? '' : !t.liquidado ? 'Sin fijar' : t.aFavor ? 'A favor ' + pesos(t.aFavor) : pesos(t.saldo);
+  const TIPOS_DOC = { presupuesto: 'Presupuesto', informe: 'Informe de trabajo', entrega: 'Resumen de entrega', recibo: 'Recibo', venta: 'Comprobante de venta' };
+
+  const contexto = `<aside class="ov-ctx" aria-label="Contexto de la orden">
+    <section class="ov-ctx-b ov-ctx-prox"><h2>Próxima acción</h2><p class="ov-ctx-acc">${esc(proxTxt)}</p>${quien ? `<p class="ov-quien">${ic('lock')}${esc(quien)}</p>` : ''}${irNatural}</section>
+    <section class="ov-ctx-b"><h2>Pendientes</h2>${bloqueos.length ? `<ul class="ov-pend">${bloqueos.map((b) => `<li><a href="#/visitas/${v.id}/${b.seccion}">${ic(b.tipo === 'autorizacion' ? 'warning' : b.tipo === 'repuesto' ? 'settings' : 'checklist')}<span>${esc(b.texto)}</span></a></li>`).join('')}</ul>` : '<p class="ov-nada">Nada pendiente.</p>'}</section>
+    ${dinero && t ? `<section class="ov-ctx-b"><h2>Dinero</h2><dl class="ov-din"><div><dt>Autorizado</dt><dd>${pesos(t.autorizado)}</dd></div><div><dt>Realizado</dt><dd>${pesos(t.realizado)}</dd></div><div><dt>Liquidado</dt><dd>${t.liquidado ? pesos(t.liquidado) : 'Sin liquidar'}</dd></div><div><dt>Cobrado</dt><dd>${pesos(t.cobrado)}</dd></div><div class="ov-din-s"><dt>Saldo</dt><dd>${esc(saldoTxt)}</dd></div></dl></section>` : ''}
+    <section class="ov-ctx-b"><h2>Documentos</h2>${v.documentos.length ? `<ul class="ov-docs">${v.documentos.map((d) => `<li><a href="#/documentos/${d.id}">${ic('description')}<span>${esc(TIPOS_DOC[d.tipo] || 'Documento')} N.º ${esc(d.numero)} · ${esc(fecha(d.creado_at))}${d.anulado_at ? ' · anulado' : ''}</span></a></li>`).join('')}</ul>` : `<p class="ov-nada">${ic('description')}Sin copias emitidas</p>`}</section>
+    <section class="ov-ctx-b"><h2>Actividad</h2><ol class="ov-act">${v.actividad.slice(-4).reverse().map((a) => `<li><b>${esc(a.accion)}</b><small>${esc(cuando(a.fecha))}${a.por ? ' · ' + esc(a.por) : ''}</small></li>`).join('') || '<li class="ov-nada">Sin actividad.</li>'}</ol><a class="ov-enl" href="#/visitas/${v.id}/historial">Historial completo${ic('chevron_right')}</a></section>
+    <section class="ov-ctx-b ov-mas"><h2>Más de esta orden</h2>
+      <ul class="lista-d">
+        <li><a class="li-b" href="#/visitas/${v.id}/archivos"><span class="li-ic">${ic('photo_library')}</span><span class="li-t"><b>Archivos y documentos</b><small>${pl(v.adjuntos.length, 'archivo', 'archivos')} · ${pl(v.documentos.length, 'documento', 'documentos')}</small></span>${ic('chevron_right')}</a></li>
+        ${app.puede('avisos.preparar') ? `<li><a class="li-b" href="#/visitas/${v.id}/archivos#t-msj"><span class="li-ic">${ic('sms')}</span><span class="li-t"><b>Preparar mensaje</b><small>Se copia o se abre en WhatsApp; no se envía solo</small></span>${ic('chevron_right')}</a></li>` : ''}
+        <li><a class="li-b" href="#/autos/${v.vehiculo.id}"><span class="li-ic">${ic('directions_car')}</span><span class="li-t"><b>Ficha del vehículo</b><small>Visitas anteriores y lecturas</small></span>${ic('chevron_right')}</a></li>
+      </ul>
+      ${planificacion(v, app, usuarios)}
+      <details class="desp"><summary>${ic('move_to_inbox')}Datos de ingreso</summary><div class="desp-c"><p><b>Motivo:</b> ${esc(v.motivo)}</p><p class="nota">Ingreso ${esc(fecha(v.ingreso_at))} · ${v.lecturas[0] ? (v.lecturas[0].km == null ? 'Kilometraje: no se pudo leer' : esc(km(v.lecturas[0].km))) : 'Sin lectura'}</p>${v.autorizacion_ingreso ? `<p>${esc(v.autorizacion_ingreso)}</p>` : ''}${v.relacionada ? `<a href="#/visitas/${v.relacionada.id}">Vuelve por la orden N.º ${esc(v.relacionada.numero)}. La garantía la decide el taller.</a>` : ''}${v.relacionadas.map((x) => `<a href="#/visitas/${x.id}">Orden posterior vinculada N.º ${esc(x.numero)}</a>`).join('')}${v.turno ? `<p>Turno ${esc(v.turno.codigo)}</p>` : ''}</div></details>
+      ${!cerrada && app.puede('adjuntos.subir') ? `<button type="button" class="btn btn-texto" data-registrar>${ic('add')}Registrar otra cosa…</button>` : ''}
+      ${app.puede('visita.anular') && !cerrada ? `<button type="button" class="btn btn-peligro btn-chico" data-anular>${ic('block')}Anular orden</button>` : ''}
+    </section>
+  </aside>`;
+
+  const [barraT, barraS] = resumenBarra(v, app);
   return {
     titulo: `${v.vehiculo.patente || 'Sin patente'} · Orden ${v.numero}`,
-    html: `<div class="o-grid"><div class="o-izq">
-      ${cabecera({ titulo: `Orden N.º ${esc(v.numero)}`, sub: v.tipo === 'service' ? 'Service' : 'Revisión / reparación', volver: '#/trabajos', ayuda: 'guia' })}
-      <section class="heroe" aria-label="Vehículo y progreso de la orden">
-        <div class="o-auto"><div class="h-id">${logoMarca(v.vehiculo.marca)}${placa(v.vehiculo.patente)}</div>
-        <div class="h-mod"><b>${esc(auto)}</b>${detalleAuto ? `<small>${esc(detalleAuto)}</small>` : ''}
-          <small>${esc(v.contacto_nombre || 'Sin cliente')}${v.contacto_telefono ? ` · <a class="tel" href="tel:${esc(v.contacto_telefono.replace(/[^\d+]/g, ''))}">${ic('call')}${esc(v.contacto_telefono)}</a>` : ' · <span class="sindato">sin teléfono</span>'}</small></div></div>
-        <nav aria-label="Etapas de la orden. ${esc(etapaTxt)}"><ol class="pasos ${v.anulada_at ? 'anulada' : ''}">${ETAPAS_ORDEN.map((t, i) => { const cls = v.anulada_at ? 'x' : i < e ? 'h' : i === e ? 'a' : '';
-          return `<li class="${cls}"><a href="#/visitas/${v.id}/${DESTINOS_ETAPA[i]}" ${i === etapaSeleccionada ? 'aria-current="page"' : ''} aria-label="${esc(t)}${i === e && !cerrada ? ', etapa actual' : ''}"><span class="paso-icono">${ic(ICONOS_ETAPA[i])}</span><small>${i === 2 ? '<span class="lg">Presupuesto</span><span class="ct">Presup.</span>' : t}</small></a></li>`; }).join('')}</ol></nav>
-        <p class="pasos-actual" aria-hidden="true">${esc(v.anulada_at ? 'Orden anulada' : v.entregada_at ? 'Entregado' : `${ETAPAS_ORDEN[e]} · etapa ${e + 1} de 5`)}</p>
-        <div class="t-chips">${v.anulada_at ? `<span class="chip err">${ic('block')}Anulada</span>` : chipSituacion(v.situacion)}${!cerrada ? bloqueos.map((b) => `<span class="chip warn">${ic('hourglass_top')}${esc(b.texto)}</span>`).join('') : ''}${v.prioridad === 'alta' && !cerrada ? `<span class="chip err">${ic('priority_high')}Urgente</span>` : ''}${v.lista_at && !cerrada ? `<span class="chip">${ic('directions_car')}Entrega pendiente</span>` : ''}</div>
-        <div class="o-meta"><span class="o-meta-i">${ic('person')}${v.responsable ? esc(v.responsable) : '<span class="sindato">Sin responsable</span>'}</span><span class="o-meta-i">${ic('schedule')}${v.retiro_acordado ? (v.entregada_at ? 'Retiro acordado ' : 'Retiro ') + esc(cuando(v.retiro_acordado)) : '<span class="sindato">Retiro a confirmar</span>'}</span></div>
-      </section>
-    </div>
-    <div class="o-der">
-      ${dinero && ahora === 'control' ? dineroTira(v.totales) : ''}
-      <section class="ahora" aria-labelledby="ahora-t"><h2 id="ahora-t">${ic(icAhora)}${esc(tituloAhora)}</h2>
-        ${v.anulada_at ? `<p class="aviso-in err">${ic('block')}<span>Anulada: ${esc(v.anulada_motivo || '')}. Se conserva todo su historial; solo consulta.</span></p>` : v.entregada_at ? `<p class="aviso-in">${ic('task_alt')}<span>Entregado ${esc(cuando(v.entregada_at))}.</span></p>` : ''}
-        ${!cerrada && ahora === natural ? `<p class="ahora-txt">${esc(indicacionAhora)}</p>` : ''}
-        ${!cerrada && ahora !== natural ? `<p class="nota">${ic('info')}<span>Lo próximo en esta orden: ${esc((paso?.texto || v.situacion.texto).toLowerCase())}. <a href="#/visitas/${v.id}/${natural}">Ir</a></span></p>` : ''}
-        ${!cerrada && bloqueosEnOtraSeccion.length ? `<ul class="lista-d densa">${bloqueosEnOtraSeccion.map((b) => `<li><a class="li-b" href="#/visitas/${v.id}/${b.seccion}"><span class="li-ic">${ic('hourglass_top')}</span><span class="li-t"><b>${esc(b.texto)}</b></span>${ic('chevron_right')}</a></li>`).join('')}</ul>` : ''}
-        ${paso?.accion ? `<button type="button" class="btn btn-primario btn-full" data-paso="${paso.accion}">${ic('task_alt')}${esc(paso.texto)}</button>` : ''}
-        <div class="ahora-cuerpo"><div class="seccion-orden" data-seccion-cuerpo>${parteAhora ? parteAhora.html : ''}</div></div>
-        ${!cerrada && app.puede('adjuntos.subir') ? `<button type="button" class="btn btn-texto" data-registrar>${ic('add')}Registrar otra cosa…</button>` : ''}
-      </section>
-      ${dinero && !['cobros', 'control'].includes(ahora) ? dineroTira(v.totales) : ''}
-      <section class="acordeon" aria-labelledby="toda-t"><h2 id="toda-t">Toda la orden</h2>
-        ${resto.map(([k, t, i]) => `<details class="ac-i" data-sec="${k}" ${k === abierta ? 'open' : ''}><summary><span class="li-ic">${ic(i)}</span><span class="li-t"><b>${t}</b><small>${esc(resumenDe(v, k, dinero))}</small></span>${ic('expand_more', 'giro')}</summary><div class="ac-c" data-cuerpo></div></details>`).join('')}
-      </section>
-    </div>
-    <div class="o-extra">
-      ${planificacion(v, app, usuarios)}
-      <ul class="lista-d">
-        <li><a class="li-b" href="#/autos/${v.vehiculo.id}"><span class="li-ic">${ic('directions_car')}</span><span class="li-t"><b>Ficha e historial del vehículo</b><small>Visitas anteriores y lecturas</small></span>${ic('chevron_right')}</a></li>
-        ${app.puede('avisos.preparar') ? `<li><a class="li-b" href="#/visitas/${v.id}/archivos#t-msj"><span class="li-ic">${ic('sms')}</span><span class="li-t"><b>Preparar mensaje</b><small>Se copia o se abre en WhatsApp; no se envía solo</small></span>${ic('chevron_right')}</a></li>` : ''}
-      </ul>
-      <details class="desp"><summary>${ic('move_to_inbox')}Datos de ingreso</summary><div class="desp-c"><p><b>Motivo:</b> ${esc(v.motivo)}</p><p class="nota">Ingreso ${esc(fecha(v.ingreso_at))} · ${v.lecturas[0] ? esc(km(v.lecturas[0].km)) : 'Sin lectura'}</p>${v.autorizacion_ingreso ? `<p>${esc(v.autorizacion_ingreso)}</p>` : ''}${v.relacionada ? `<a href="#/visitas/${v.relacionada.id}">Vuelve por la orden N.º ${esc(v.relacionada.numero)}. La garantía la decide el taller.</a>` : ''}${v.relacionadas.map((x) => `<a href="#/visitas/${x.id}">Orden posterior vinculada N.º ${esc(x.numero)}</a>`).join('')}${v.turno ? `<p>Turno ${esc(v.turno.codigo)}</p>` : ''}</div></details>
-      ${app.puede('visita.anular') && !cerrada ? `<div><button type="button" class="btn btn-peligro btn-chico" data-anular>${ic('block')}Anular orden</button></div>` : ''}
-    </div></div>`,
+    html: `<div class="ov" data-ruta="${ruta}">
+      <header class="ov-cab">
+        ${ibtn('arrow_back', 'Volver a Taller', { href: '#/trabajos', attrs: 'data-volver', cls: 'ov-volver' })}
+        ${logoMarca(v.vehiculo.marca)}
+        <div class="ov-id">
+          <div class="ov-id-1">${placa(v.vehiculo.patente)}<h1 tabindex="-1"><span class="sr">Orden N.º ${esc(v.numero)} · ${esc(v.vehiculo.patente || 'Sin patente')} · </span>${esc(auto)}</h1></div>
+          <p class="ov-id-2">${v.anulada_at ? `<span class="chip err">${ic('block')}Anulada</span>` : chipSituacion(v.situacion)}${v.prioridad === 'alta' && !cerrada ? `<span class="chip err">${ic('priority_high')}Urgente</span>` : ''}<span class="ov-sep" aria-hidden="true">·</span><span>N.º ${esc(v.numero)}</span><span class="ov-sep" aria-hidden="true">·</span><span class="ov-resp">${ic('person')}${v.responsable ? esc(v.responsable) : '<span class="sindato">Sin responsable</span>'}</span>${v.retiro_acordado && !cerrada ? `<span class="ov-sep" aria-hidden="true">·</span><span class="ov-retiro">${ic('schedule')}Retiro ${esc(cuando(v.retiro_acordado))}</span>` : ''}</p>
+        </div>
+        ${ibtn('info', 'Ayuda de la orden', { attrs: 'data-ayuda="guia"', cls: 'ov-ayuda' })}
+      </header>
+      <nav class="ov-etapas" aria-label="Etapas de la orden. ${esc(etapaTxt)}"><ol>${ETAPAS_ORDEN.map((nombre, i) => { const s = estados[i]; const borr = conBorrador.has(i);
+        return `<li><a class="ov-et ${s.clase}${borr ? ' borrador' : ''}" href="#/visitas/${v.id}/${DESTINOS_ETAPA[i]}" ${i === elegida ? 'aria-current="page"' : ''} aria-label="${esc(nombre)}: ${esc(s.txt)}${borr ? ', con borrador sin guardar' : ''}${i === elegida ? ', abierta' : ''}">
+          <span class="ov-et-ic">${ic(ICONOS_ETAPA[i])}${s.clase === 'hecha' ? `<i class="ov-b ok">${ic('check')}</i>` : s.clase === 'bloqueada' ? `<i class="ov-b lock">${ic('lock')}</i>` : s.clase === 'salteada' ? '<i class="ov-b no">–</i>' : s.clase === 'actual' ? (s.alerta ? `<i class="ov-b warn">${ic('warning')}</i>` : s.n ? `<i class="ov-b n">${s.n}</i>` : '<i class="ov-b punto"></i>') : ''}${borr ? `<i class="ov-b borr">${ic('edit')}</i>` : ''}</span>
+          <span class="ov-et-t">${esc(nombre)}</span></a></li>`; }).join('')}</ol></nav>
+      <p class="ov-prox"><i aria-hidden="true"></i><span>${esc(proxTxt)}${quien ? ` <small>${esc(quien)}.</small>` : ''}${!cerrada && ETAPA_DE_RUTA[natural] !== elegida ? ` <a href="#/visitas/${v.id}/${natural}">Ir a ${esc(ETAPAS_ORDEN[ETAPA_DE_RUTA[natural]].toLowerCase())}</a>` : ''}</span></p>
+      <div class="ov-cuerpo">
+        <div class="ov-main">
+          ${elegida === -1 ? `<p class="ov-ruta"><a href="#/visitas/${v.id}/${natural}">${ic('arrow_back')}Volver a la etapa ${esc(ETAPAS_ORDEN[ETAPA_DE_RUTA[natural]] || '').toLowerCase()}</a></p>` : ''}
+          <div class="seccion-orden" data-seccion-cuerpo>${parte ? parte.html : ''}</div>
+          <div class="ov-barra" data-barra hidden><span class="ov-barra-t"><b>${esc(barraT)}</b>${barraS ? `<small>${esc(barraS)}</small>` : ''}</span><button type="button" class="btn btn-primario" data-barra-accion></button></div>
+        </div>
+        ${contexto}
+      </div>
+    </div>`,
     despues(raiz) {
-      parteAhora?.enlazar?.(raiz.querySelector('[data-seccion-cuerpo]'));
-      // «Toda la orden»: una sección abierta por vez, armada al abrirla con su función real.
-      const items = [...raiz.querySelectorAll('.ac-i')];
-      const abrir = (det) => {
-        const cuerpo = det.querySelector('[data-cuerpo]');
-        if (!det.open) { cuerpo.innerHTML = ''; if (abiertas.get(v.id) === det.dataset.sec) abiertas.delete(v.id); return; }
-        items.forEach((o) => { if (o !== det && o.open) { o.open = false; o.querySelector('[data-cuerpo]').innerHTML = ''; } });
-        abiertas.set(v.id, det.dataset.sec);
-        const p = parteDe(det.dataset.sec);
-        cuerpo.innerHTML = p ? p.html : '';
-        p?.enlazar?.(cuerpo);
+      const cuerpo = raiz.querySelector('[data-seccion-cuerpo]');
+      parte?.enlazar?.(cuerpo);
+      const ov = raiz.querySelector('.ov');
+      // Borradores: se guardan al cambiar de etapa dentro de esta orden y al volver a dibujar tras otro guardado.
+      const guardar = () => guardarBorradores(app, v.id, ov, elegida);
+      app.conservarAlNavegar = (destino) => {
+        if (!new RegExp(`^#/visitas/${v.id}(/|$)`).test(destino)) return false;
+        guardar();
+        const quedan = [...ov.querySelectorAll('form[data-sucio]')].filter((f) => !f.id || ['f-pago', 'f-devolucion'].includes(f.id) || f.dataset.enviando);
+        if (quedan.length) return false;
+        ov.querySelectorAll('form[data-sucio]').forEach((f) => delete f.dataset.sucio);
+        return true;
       };
-      items.forEach((det) => { det.addEventListener('toggle', () => abrir(det)); if (det.open) abrir(det); });
+      app.alRedibujar = () => { if (ov.isConnected) guardar(); };
+      const restaurados = restaurarBorradores(app, v.id, ov);
+      limpiarAlGuardar(app, v.id, ov);
+
+      // Barra de la acción principal: solo si el control real está en pantalla (permiso y etapa correctos).
+      const barra = raiz.querySelector('[data-barra]');
+      const boton = barra.querySelector('[data-barra-accion]');
+      // En Entrega la acción vive en la tarjeta de saldo: la barra no la repite.
+      const enTarjeta = !!cuerpo.querySelector('[data-card-accion]:not([hidden])');
+      if (!cerrada && !enTarjeta) for (const [sel, verbo, modo] of accionesPrincipales(v, app)) {
+        const objetivo = cuerpo.querySelector(sel);
+        if (!objetivo) continue;
+        boton.textContent = verbo;
+        boton.onclick = () => {
+          if (modo === 'form' || modo === 'ir') {
+            const destino = modo === 'form' ? objetivo : objetivo.closest('.panel, section') || objetivo;
+            destino.closest('details')?.setAttribute('open', '');
+            destino.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+            (modo === 'form' ? objetivo.querySelector('input:not([type=hidden]):not([disabled]), select, textarea') : objetivo)?.focus({ preventScroll: true });
+          } else objetivo.click();
+        };
+        barra.hidden = false;
+        ov.dataset.barra = sel === '[data-abrir-respuesta]' ? 'respuesta' : 'si';
+        // La respuesta del cliente con borrador se retoma: el texto sigue al de la sección.
+        const txt = cuerpo.querySelector('[data-abrir-txt]');
+        if (sel === '[data-abrir-respuesta]' && txt) { const copiar = () => { boton.textContent = txt.textContent; }; copiar(); new MutationObserver(copiar).observe(txt, { childList: true, characterData: true, subtree: true }); }
+        break;
+      }
+
       raiz.querySelector('[data-registrar]')?.addEventListener('click', () => {
         if (hayCambiosSinGuardar()) { toast('Terminá o cancelá el formulario abierto antes de registrar otra cosa.', { error: true }); return; }
         const origen = raiz.querySelector('[data-registrar]');
         const d = document.createElement('dialog'); d.className = 'dialogo'; d.setAttribute('aria-labelledby', 'registrar-titulo');
-        const opciones = [...(app.puede('revision.registrar') ? [['revision', 'Hallazgo de revisión']] : []), ...(app.puede('repuestos.gestionar') ? [['repuestos', 'Repuesto que falta']] : []), ...(app.puede('adjuntos.subir') ? [['historial', 'Nota interna'], ['archivos', 'Foto o archivo']] : [])];
-        d.innerHTML = `<div class="dialogo__cuerpo bloque"><h2 id="registrar-titulo">¿Qué querés registrar?</h2>${opciones.map(([sec, t]) => `<a class="btn" href="#/visitas/${v.id}/${sec}">${t}${ic('chevron_right')}</a>`).join('')}<button class="btn btn-texto" type="button">Volver</button></div>`;
+        const opciones = [...(app.puede('revision.registrar') ? [['revision', 'Hallazgo de revisión']] : []), ...(app.puede('repuestos.gestionar') ? [['trabajo', 'Repuesto que falta']] : []), ...(app.puede('adjuntos.subir') ? [['historial', 'Nota interna'], ['archivos', 'Foto o archivo']] : [])];
+        d.innerHTML = `<div class="dialogo__cuerpo bloque"><h2 id="registrar-titulo">¿Qué querés registrar?</h2>${opciones.map(([sec, tx]) => `<a class="btn" href="#/visitas/${v.id}/${sec}">${tx}${ic('chevron_right')}</a>`).join('')}<button class="btn btn-texto" type="button">Volver</button></div>`;
         document.body.append(d); d.querySelectorAll('a').forEach((a) => { a.onclick = () => d.close(); }); d.querySelector('button').onclick = () => d.close();
         d.addEventListener('close', () => { d.remove(); if (origen.isConnected) origen.focus(); }, { once: true }); d.showModal();
-      });
-      raiz.querySelector('[data-paso="lista"]')?.addEventListener('click', async () => {
-        try { await post(`/api/visitas/${v.id}/lista`, {}); toast('Listo para retirar. Sigue en Hoy hasta la entrega.'); app.recargar(); } catch (err) { toast(err.message, { error: true }); }
       });
       const fc = raiz.querySelector('#f-cabecera');
       if (fc) alEnviar(fc, async (d) => { await put(`/api/visitas/${v.id}`, { ...d, responsableId: d.responsableId || null, retiro: d.retiro || null, version: v.version }); toast('Datos de la orden guardados.'); app.recargar(); });
@@ -191,6 +261,9 @@ export default async function visita({ params, app }) {
         try { await post(`/api/visitas/${v.id}/anular`, { motivo: r.valor }); toast('Orden anulada.'); app.recargar(); } catch (err) { toast(err.message, { error: true }); }
       });
       if (location.hash.includes('#t-msj')) raiz.querySelector('#t-msj')?.scrollIntoView();
+      if (ruta === 'cobros') return { restaurar: () => { const m = raiz.querySelector('#t-cob'); if (!m) return false; m.scrollIntoView(); m.closest('section')?.setAttribute('tabindex', '-1'); m.closest('section')?.focus({ preventScroll: true }); return true; } };
+      if (restaurados.length) return { restaurar: () => { const f = ov.querySelector(`#${CSS.escape(restaurados[0])}`); f?.scrollIntoView({ block: 'start' }); f?.querySelector('[data-aviso-borrador]')?.setAttribute('tabindex', '-1'); f?.querySelector('[data-aviso-borrador]')?.focus({ preventScroll: true }); return true; } };
+      return null;
     }
   };
 }

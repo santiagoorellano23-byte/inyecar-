@@ -1,1 +1,1 @@
-export { default } from './recibir-pasos.js?v=0.7.2';
+export { default } from './recibir-pasos.js?v=0.8.0';

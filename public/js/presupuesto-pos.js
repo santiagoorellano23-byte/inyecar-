@@ -1,5 +1,5 @@
-import {esc,icono,pesos,aEntradaDinero} from './ui.js?v=0.7.2';
-import {opcionesPresupuesto,categoriasPresentes,categoriaDe,normalizar} from './seleccion-rapida.js?v=0.7.2';
+import {esc,icono,pesos,aEntradaDinero} from './ui.js?v=0.8.0';
+import {opcionesPresupuesto,categoriasPresentes,categoriaDe,normalizar} from './seleccion-rapida.js?v=0.8.0';
 
 export function catalogoPresupuesto(cat) {
   const items=opcionesPresupuesto(cat),categorias=categoriasPresentes(items);

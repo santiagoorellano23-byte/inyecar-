@@ -1,14 +1,14 @@
 // Secciones de la visita. Cada una devuelve { html, enlazar(raiz) } y vuelve a dibujar con datos del servidor tras cada acción.
-import { api, get, post, put, claveDeEnvio } from '../api.js?v=0.7.2';
+import { api, get, post, put, claveDeEnvio } from '../api.js?v=0.8.0';
 import {
   esc, icono, pesos, cant, km, fecha, fechaHora, cuando, chip, chipRespuesta, chipEtapa, ETAPAS, TIPO_LINEA, MEDIOS, UNIDADES, CANALES, campo, opcionesRadio, casilla,
   alEnviar, toast, confirmar, aviso, leerForm, mostrarError, limpiarErrores, aEntradaDinero, aEntradaCant, copiar, numeroEntrada, revisarPago
-} from '../ui.js?v=0.7.2';
-import { qrSVG } from '../qr-util.js?v=0.7.2';
-import {catalogoPresupuesto,enlazarCatalogoPresupuesto} from '../presupuesto-pos.js?v=0.7.2';
-import {normalizar} from '../seleccion-rapida.js?v=0.7.2';
-import {vistaHallazgos,enlazarHallazgos} from '../hallazgos.js?v=0.7.2';
-import {leerCobro,guardarCobro,borrarCobro} from '../cobro-pendiente.js?v=0.7.2';
+} from '../ui.js?v=0.8.0';
+import { qrSVG } from '../qr-util.js?v=0.8.0';
+import {catalogoPresupuesto,enlazarCatalogoPresupuesto} from '../presupuesto-pos.js?v=0.8.0';
+import {normalizar} from '../seleccion-rapida.js?v=0.8.0';
+import {vistaHallazgos,enlazarHallazgos} from '../hallazgos.js?v=0.8.0';
+import {leerCobro,guardarCobro,borrarCobro} from '../cobro-pendiente.js?v=0.8.0';
 
 const resp = (l) => l.respuesta?.respuesta || (l.autorizada_ingreso ? 'autoriza' : null);
 const RESULTADOS = [['resuelto', 'Resuelto y comprobado', 'check'], ['mejoro', 'Mejoró, pero falta resolver', 'alerta'], ['no_reproducido', 'No se pudo reproducir el problema', 'info'], ['pendiente', 'Sigue pendiente', 'reloj']];
@@ -41,9 +41,12 @@ export function seccionRevision(v, app) {
   const fila = (cls, ic, rotulo, txt, extra = '', vacio = 'Sin completar') => `<div class="rv-sr ${cls}"><span class="rv-si">${icono(ic)}</span><div class="rv-st"><span class="rv-lbl">${rotulo}${extra}</span><p class="${txt ? '' : 'rv-vac'}">${txt ? esc(txt) : vacio}</p></div></div>`;
   const tile = (id, k, ic, rotulo, valor, sub, cls) => `<button type="button" class="rv-tile ${cls}" data-ir="${id}" data-tile="${k}"><span class="rv-tl-h"><span class="rv-nd">${icono(ic)}</span>${rotulo}</span><b>${valor}</b><small>${sub}</small></button>`;
   const e = r ? EST_REV[r.estado] : null;
-  const tiles = `<div class="rv-tiles">${tile('rv-hall', 'h', nH ? 'check' : 'buscar', 'Hallazgos', nH || 'Ninguno', nH ? (nH === 1 ? 'Registrado' : 'Registrados') : 'Opcional', nH ? 'ok' : '')}
-    ${tile('rv-tec', 'r', r ? 'check' : 'portapapeles', 'Revisión', r ? `Versión ${r.version_num}` : 'Pendiente', r ? 'Guardada' : 'Sin registrar', r ? 'ok' : '')}
-    ${tile('rv-tec', 'e', e ? e.i : 'ayuda', 'Estado', e ? e.c : 'Sin elegir', !e ? 'Al registrar' : r.estado === 'en_revision' ? 'Sigue abierta' : 'Concluida', !e ? '' : r.estado === 'en_revision' ? 'wip' : 'ok')}</div>`;
+  // Dos accesos de acción (referencia 0.8) y el estado en una línea. Accionan los controles reales de abajo.
+  const tiles = `<div class="rv-acc">
+      <button type="button" class="rv-acc-b primario" data-acc-hallazgo ${puede ? '' : 'disabled'}><span class="rv-acc-ic">${icono('mas')}</span><b>Agregar hallazgo</b><small>Observación, criterio y foto</small></button>
+      <button type="button" class="rv-acc-b" data-acc-revision ${puede ? '' : 'disabled'}><span class="rv-acc-ic">${icono('buscar')}</span><b>${r ? 'Nueva versión' : 'Registrar revisión'}</b><small>Hechos, hipótesis y diagnóstico</small></button></div>
+    ${!puede && !cerrada(v) ? `<p class="ov-permiso">${icono('candado')}<span>Lo registra el mecánico asignado o el dueño. Podés consultarlo.</span></p>` : ''}
+    <p class="rv-linea"><span>${nH ? pl(nH, 'hallazgo', 'hallazgos') : 'Sin hallazgos'}</span><span>${r ? `Revisión · versión ${r.version_num}` : 'Revisión sin registrar'}</span>${e ? `<span class="rv-est rv-est-${e.k}"><i>${icono(e.i)}</i>${e.c}</span>` : ''}</p>`;
 
   const guardada = r ? `<div class="rv-edh"><span class="rv-chip rv-chip-ok">${icono('check')}Guardada · versión ${r.version_num}</span><span class="rv-chip">${icono('reloj')}${esc(cuando(r.creado_at))}${r.por ? ' · ' + esc(r.por) : ''}</span></div>
     <div class="rv-sum">${fila('rv-quote', 'mensaje', 'Lo que cuenta el cliente', r.relato)}${fila('', 'buscar', 'Lo que se observó', r.hallazgos)}${fila('', 'llave', 'Pruebas realizadas', r.pruebas)}</div>
@@ -95,6 +98,8 @@ export function seccionRevision(v, app) {
       <p class="rv-nota">${icono('escudo', 'i-sm')}Registrar la revisión no autoriza trabajos ni cambia el presupuesto.</p>
     </section>`,
     enlazar(raiz) {
+      raiz.querySelector('[data-acc-hallazgo]')?.addEventListener('click', () => raiz.querySelector('[data-nuevo-hallazgo]')?.click());
+      raiz.querySelector('[data-acc-revision]')?.addEventListener('click', () => { const b = raiz.querySelector('[data-editar-rev]'); if (b) b.click(); else raiz.querySelector('#f-revision')?.scrollIntoView({ block: 'start' }); });
       raiz.querySelectorAll('[data-ir]').forEach((b) => b.addEventListener('click', () => {
         const destino = raiz.querySelector('#' + b.dataset.ir);
         destino?.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
@@ -236,6 +241,8 @@ function formLinea(i, l = {}) {
 const RESP_B = { autoriza: ['Autorizado', 'ok', 'check'], rechaza: ['No autorizado', 'no', 'ban'], posterga: ['Para más adelante', 'luego', 'pausa'] };
 const OPC_B = { autoriza: ['Autoriza', 'check'], rechaza: ['No autoriza', 'ban'], posterga: ['Para más adelante', 'pausa'] };
 const CANALES_B = [['telefono', 'Teléfono'], ['whatsapp', 'WhatsApp'], ['presencial', 'En persona'], ['correo', 'Correo'], ['otro', 'Otro']];
+// Ícono por tipo de concepto, como en la referencia: identifica sin depender del color.
+const ICONO_TIPO = { repuesto: 'repuesto', insumo: 'caja', mano_obra: 'llave', servicio_externo: 'camion', revision: 'buscar', otro: 'documento' };
 const pl = (n, uno, varios) => `${n} ${n === 1 ? uno : varios}`;
 // Aviso del último guardado confirmado por el servidor: se muestra una vez al volver a dibujar la orden.
 const ultimaRespuesta = new Map();
@@ -280,10 +287,13 @@ export function seccionPresupuesto(v, app, cat) {
     const reemplazo = lineas.find((x) => x.origen_linea_id === l.id && x.estado === 'vigente');
     const origen = l.origen_linea_id ? lineas.find((x) => x.id === l.origen_linea_id) : null;
     const cambiable = l.estado === 'vigente' && puedePrep && !l.realizado_at && !l.cargo_id && !reemplazo;
+    const meta = `${esc(TIPO_LINEA[l.tipo])} · ${esc(cant(l.cantidad_m, l.unidad))}${dinero ? ' × ' + monto(l.precio_unit) : ''}`;
+    const quien = l.respuesta ? `${esc(l.respuesta.persona)} · ${esc(CANALES[l.respuesta.canal] || l.respuesta.canal)} · ${esc(cuando(l.respuesta.fecha_respuesta))}` : l.autorizada_ingreso ? 'Al recibir el auto' : '';
     return `<li class="pb-l" data-linea-id="${l.id}">
       <button type="button" class="pb-fila" aria-expanded="false" aria-controls="pb-d-${l.id}" data-desplegar>
-        <span class="pb-ic pb-c-${e.cls}" data-ic-linea>${icono(e.ic)}</span>
-        <span class="pb-tx"><span class="pb-n">${esc(l.descripcion)}</span><span class="pb-st pb-t-${e.cls}" data-estado-linea>${esc(e.txt)}</span></span>
+        <span class="pb-ic pb-tipo-${esc(l.tipo)}" aria-hidden="true">${icono(ICONO_TIPO[l.tipo] || 'documento')}</span>
+        <span class="pb-tx"><span class="pb-n">${esc(l.descripcion)}</span><span class="pb-meta">${meta}</span>
+          <span class="pb-estado"><span class="pb-st pb-t-${e.cls}" data-estado-linea>${esc(e.txt)}</span>${quien ? `<small class="pb-quien">${quien}</small>` : ''}</span></span>
         ${dinero ? `<span class="pb-imp num${l.importe === 0 ? ' pb-sincargo' : ''}">${monto(l.importe)}</span>` : ''}
         <span class="pb-chev">${icono('abajo')}</span>
       </button>
@@ -310,11 +320,20 @@ export function seccionPresupuesto(v, app, cat) {
     ['luego', 'Para más adelante', t?.postergado, nRes('posterga'), nRes('posterga') ? `${pl(nRes('posterga'), 'trabajo', 'trabajos')} · no se cobra` : '0 trabajos']
   ];
   const partes = tiles.map(([k, , imp, n]) => [k, dinero ? imp || 0 : n]).filter(([, x]) => x > 0);
+  // Tarjeta grafito: total, barra repartida con los mismos importes del servidor, leyenda y accesos del presupuesto.
+  const docPres = (v.documentos || []).filter((d) => d.tipo === 'presupuesto' && !d.anulado_at).at(-1);
+  const accesos = [
+    puedePrep ? `<button type="button" class="pb-acc" data-abrir-catalogo>${icono('buscar')}Catálogo</button>` : '',
+    p ? `<button type="button" class="pb-acc" data-ver-versiones aria-haspopup="dialog">${icono('historial')}Versiones</button>` : '',
+    docPres ? `<a class="pb-acc" href="#/documentos/${docPres.id}">${icono('documento')}Documento</a>` : p && app.puede('documentos.emitir') ? `<a class="pb-acc" href="#/visitas/${v.id}/archivos">${icono('documento')}Documento</a>` : ''
+  ].filter(Boolean);
   const resumen = !vigentes.length ? '' : `<div class="pb-sum">
-      <div class="pb-hero"><div class="pb-total">${dinero ? `<div><span class="pb-lbl">Total presupuestado</span><b class="pb-big num">${pesos(t.presupuestado)}</b></div>` : '<span class="pb-lbl">Estado de las líneas vigentes</span>'}<span class="pb-chip">${pl(vigentes.length, 'línea', 'líneas')}</span></div>
-      ${partes.length ? `<div class="pb-barra" aria-hidden="true">${partes.map(([k, x]) => `<span class="pb-s-${k}" style="flex:${x}"></span>`).join('')}</div>` : ''}</div>
-      <div class="pb-tiles">${tiles.map(([k, rotulo, imp, n, txt]) => `<div class="pb-tile${n ? '' : ' cero'}${k === 'pend' && n ? ' atento' : ''}"><span class="pb-lg"><span class="pb-dot pb-s-${k}"></span>${rotulo}</span>
-        <b class="num">${dinero ? pesos(imp || 0) : pl(n, 'trabajo', 'trabajos')}</b><small>${dinero ? txt : k === 'ok' && n ? `${hechos} hecho${hechos === 1 ? '' : 's'} · ${aut.length - hechos} por hacer` : ''}</small></div>`).join('')}</div>
+      <div class="pb-hero"><div class="pb-total">${dinero ? `<div><span class="pb-lbl">Total presupuestado</span><b class="pb-big num">${pesos(t.presupuestado)}</b></div>` : '<span class="pb-lbl">Estado de los conceptos vigentes</span>'}
+        <button type="button" class="pb-vbtn" data-ver-versiones aria-haspopup="dialog" aria-label="Ver versiones del presupuesto. Vigente: versión ${vActual.numero}"><span class="pb-chip pb-vig">Versión ${vActual.numero} · vigente</span></button></div>
+      ${partes.length ? `<div class="pb-barra" aria-hidden="true">${partes.map(([k, x]) => `<span class="pb-s-${k}" style="flex:${x}"></span>`).join('')}</div>` : ''}
+      <ul class="pb-ley" aria-label="Reparto del presupuesto">${tiles.map(([k, rotulo, imp, n]) => `<li class="${n ? '' : 'cero'}"><span class="pb-dot pb-s-${k}" aria-hidden="true"></span>${rotulo} <b class="num">${dinero ? pesos(imp || 0) : pl(n, 'concepto', 'conceptos')}</b></li>`).join('')}</ul>
+      <p class="pb-valida">${pl(vigentes.length, 'concepto', 'conceptos')} · válido hasta ${esc(fecha(vActual.validez_hasta))}${dinero ? ` · ${hechos} de ${aut.length} autorizados realizados` : ''}</p>
+      ${accesos.length ? `<div class="pb-accs">${accesos.join('')}</div>` : ''}</div>
       ${dinero && t.cambiosPendientes ? `<p class="pb-nota">${icono('info', 'i-sm')}Mientras un cambio espera respuesta, lo autorizado antes sigue contando como autorizado.</p>` : ''}
     </div>`;
 
@@ -375,15 +394,14 @@ export function seccionPresupuesto(v, app, cat) {
 
   return {
     html: `<section class="bloque pb" aria-labelledby="t-pre">
-      <div class="pb-cab"><h2 id="t-pre">Presupuesto y respuesta del cliente</h2>
-        <div class="pb-vrow">${p ? `<button type="button" class="pb-vbtn" data-ver-versiones aria-haspopup="dialog" aria-label="Ver versiones del presupuesto. Vigente: versión ${vActual.numero}"><span class="pb-chip pb-vig">Versión ${vActual.numero} · vigente${icono('der', 'i-sm')}</span></button><span class="pb-nota">Hasta ${esc(fecha(vActual.validez_hasta))}</span>` : '<span class="pb-chip">Sin presupuesto</span>'}
-          ${puedeResp && sinResp.length && vigentes.length >= 4 ? `<button type="button" class="pb-sec" data-responder aria-haspopup="dialog"><span data-responder-txt>Responder (${sinResp.length})</span>${icono('der', 'i-sm')}</button>` : ''}</div></div>
+      <div class="pb-cab"><h2 id="t-pre" class="sr">Presupuesto y respuesta del cliente</h2>
+        ${p && !vigentes.length ? `<div class="pb-vrow"><button type="button" class="pb-vbtn" data-ver-versiones aria-haspopup="dialog"><span class="pb-chip pb-vig">Versión ${vActual.numero} · vigente${icono('der', 'i-sm')}</span></button></div>` : ''}</div>
       ${!vigentes.length ? `<div class="pb-vacio"><span class="pb-vacio-ic">${icono('documento')}</span><b>Todavía no hay presupuesto</b><p>${v.tipo === 'revision' ? 'Se prepara con lo que surge de la revisión.' : 'Si el importe del service se acordó, podés cargarlo acá.'} Hasta que el cliente responda, nada queda autorizado.</p></div>` : ''}
       ${!dinero ? `<p class="pb-aviso" role="note">${icono('info')}<span>Ves qué está autorizado y qué no. Los importes los ve recepción o el dueño.</span></p>` : ''}
       ${resumen}
-      ${puedePrep ? `<div class="pb-rapidos" role="group" aria-label="Agregar concepto al presupuesto"><button type="button" data-concepto="mano_obra">${icono('llave')}Mano de obra</button><button type="button" data-concepto="repuesto">${icono('caja')}Repuesto</button><button type="button" data-concepto="otro">${icono('mas')}Otro</button></div>` : ''}
+      ${puedePrep ? `<div class="pb-rapidos" role="group" aria-label="Agregar concepto al presupuesto"><button type="button" data-concepto="mano_obra"><span class="pb-rap-ic">${icono('llave')}</span>Mano de obra</button><button type="button" data-concepto="repuesto"><span class="pb-rap-ic">${icono('repuesto')}</span>Repuesto</button><button type="button" data-concepto="otro"><span class="pb-rap-ic">${icono('caja')}</span>Otros</button></div>` : ''}
       ${ok ? `<p class="pb-aviso pb-aviso-ok" role="status">${icono('check')}<span><b>${esc(ok.titulo)}</b><br>${esc(ok.texto)}</span></p>` : ''}
-      ${vigentes.length ? `<div class="pb-lh"><h3>Trabajos y repuestos</h3><span>Tocá una línea para ver el detalle</span></div><ul class="pb-lista">${vigentes.map(filaHTML).join('')}</ul>` : ''}
+      ${vigentes.length ? `<div class="pb-lh"><h3>Conceptos</h3><span>Tocá uno para ver el detalle</span></div><ul class="pb-lista">${vigentes.map(filaHTML).join('')}</ul>` : ''}
       ${otras.length ? `<details class="mas pb-otras"><summary>Líneas reemplazadas o rechazadas (${otras.length})</summary><ul class="pb-lista">${otras.map(filaHTML).join('')}</ul></details>` : ''}
       ${puedeResp && sinResp.length ? `<div class="pb-cta" data-cta><div class="pb-cta-c"><div><b>${pl(sinResp.length, 'trabajo sin respuesta', 'trabajos sin respuesta')}</b><span>${dinero ? `${pesos(t.sinRespuesta)} esperando respuesta · ` : ''}podés responder solo algunos</span></div><span class="pb-chip borrador" data-borr-chip hidden></span></div>
         <p class="pb-nota" data-borr-nota hidden></p>
@@ -439,6 +457,15 @@ export function seccionPresupuesto(v, app, cat) {
         editor.hidden = false;
         botonAgregar.setAttribute('aria-expanded', 'true');
         editor.querySelector('[data-editor-titulo]').focus();
+      });
+      // «Catálogo» abre el mismo editor con la búsqueda lista; elegir no guarda ni autoriza.
+      raiz.querySelector('[data-abrir-catalogo]')?.addEventListener('click', () => {
+        if (!editor) return;
+        editor.hidden = false;
+        botonAgregar?.setAttribute('aria-expanded', 'true');
+        const q = editor.querySelector('#pre-catalogo-q');
+        q?.scrollIntoView({ block: 'center' });
+        (q || editor.querySelector('[data-editor-titulo]')).focus({ preventScroll: !!q });
       });
       editor?.querySelector('[data-cerrar-editor]')?.addEventListener('click', async () => {
         const fp = editor.querySelector('form');
@@ -664,11 +691,14 @@ export function seccionTrabajo(v, app, cat, stock, {soloRepuestos=false}={}) {
   const coloca = app.puede('repuestos.colocar') && asignado;
   const controlado = v.controles.some((c) => c.vigente);
   const repuestoHTML = (r) => {
-    const sig = { falta_pedir: ['pedido', 'Registrar que se pidió'], pedido: ['llego', 'Registrar que llegó'], llego: ['colocado', 'Registrar que se colocó'] }[r.etapa];
+    const sig = { falta_pedir: ['pedido', 'Registrar pedido'], pedido: ['llego', 'Registrar llegada'], llego: ['colocado', 'Registrar colocación'] }[r.etapa];
+    const PASOS = [['falta_pedir', 'Falta pedir'], ['pedido', 'Pedido'], ['llego', 'Llegó'], ['colocado', 'Colocado']];
+    const k = PASOS.findIndex(([e]) => e === r.etapa);
     const puedeSig = sig && !cerrada(v) && (sig[0] === 'colocado' ? coloca : gestiona);
-    return `<li class="bloque" style="gap:6px"><div class="fila"><span class="fila__izq"><strong>${esc(r.descripcion)}</strong><span class="muted small">× ${esc(cant(r.cantidad_m, r.unidad))} · ${r.origen === 'cliente' ? 'la trae el cliente' : 'del taller'}${r.proveedor ? ' · ' + esc(r.proveedor) : ''}</span></span>${chipEtapa(r.etapa)}</div>
+    return `<li class="tr-rep"><div class="fila"><span class="fila__izq"><strong>${esc(r.descripcion)}</strong><span class="muted small">× ${esc(cant(r.cantidad_m, r.unidad))} · ${r.origen === 'cliente' ? 'la trae el cliente' : 'del taller'}${r.proveedor ? ' · ' + esc(r.proveedor) : ''}</span></span>${chipEtapa(r.etapa)}</div>
+      <ol class="tr-pasos" aria-label="Recorrido del repuesto: ${esc(PASOS[k]?.[1] || '')}">${PASOS.map(([e, t], i) => `<li class="${i < k ? 'hecho' : i === k ? 'actual' : ''}"${i === k ? ' aria-current="step"' : ''}><i aria-hidden="true"></i><span>${t}</span></li>`).join('')}</ol>
       <p class="small muted">${r.etapa === 'pedido' ? (r.fecha_prevista ? 'Llegada prevista: ' + esc(fecha(r.fecha_prevista)) : 'Sin fecha de llegada confirmada') : ''}${r.articulo ? ` · Stock: ${esc(r.articulo)}${r.reserva ? (r.reserva.estado === 'activa' ? ' (reservado, se descuenta al colocar)' : ' (descontado al colocar)') : ''}` : ''}</p>
-      <div class="acciones">${puedeSig ? `<button type="button" class="btn btn-chico ${sig[0] === 'colocado' ? 'btn-oscuro' : ''}" data-etapa="${r.id}" data-a="${sig[0]}" data-version="${r.version}">${icono(sig[0] === 'colocado' ? 'check' : sig[0] === 'llego' ? 'caja' : 'camion')}${sig[1]}</button>` : ''}
+      <div class="acciones">${puedeSig ? `<button type="button" class="btn tr-sig ${sig[0] === 'colocado' ? 'btn-oscuro' : ''}" data-etapa="${r.id}" data-a="${sig[0]}" data-version="${r.version}">${icono(sig[0] === 'colocado' ? 'check' : sig[0] === 'llego' ? 'caja' : 'camion')}${sig[1]}</button>` : ''}
         ${r.origen==='taller'&&r.etapa!=='colocado'&&app.puede('compras.gestionar')?`<a class="btn btn-chico btn-texto" href="#/compras?nueva=1&descripcion=${encodeURIComponent(r.descripcion)}&cantidad=${encodeURIComponent(aEntradaCant(r.cantidad_m))}&proveedor=${r.proveedor_id||''}&volver=${v.id}">${icono('camion')}Comprar esta pieza</a>`:''}
         ${r.etapa === 'falta_pedir' && gestiona ? `<button type="button" class="btn btn-chico btn-texto" data-etapa="${r.id}" data-a="llego" data-version="${r.version}">Ya está en el taller</button>` : ''}
         ${r.origen === 'taller' && !r.reserva && r.etapa !== 'colocado' && app.puede('stock.reservar') && stock?.length ? `<button type="button" class="btn btn-chico btn-texto" data-reservar="${r.id}">${icono('stock')}Reservar del stock</button>` : ''}
@@ -676,7 +706,7 @@ export function seccionTrabajo(v, app, cat, stock, {soloRepuestos=false}={}) {
         ${r.etapa === 'pedido' && gestiona ? `<button type="button" class="btn btn-chico btn-texto" data-fecha="${r.id}" data-version="${r.version}">${icono('calendario')}Fecha de llegada</button>` : ''}
         ${app.sesion.usuario.rol === 'dueno' && r.etapa !== 'falta_pedir' && !cerrada(v) ? `<button type="button" class="btn btn-chico btn-texto" data-atras="${r.id}" data-version="${r.version}">Corregir etapa</button>` : ''}</div></li>`;
   };
-  const formRepuesto = (lineaId) => `<details class="mas"><summary>Agregar repuesto a este trabajo</summary><div class="mas__cuerpo"><form class="form" data-f-repuesto="${lineaId || ''}" novalidate>
+  const formRepuesto = (lineaId) => `<details class="mas"><summary>Agregar repuesto a este trabajo</summary><div class="mas__cuerpo"><form class="form" id="f-repuesto-${lineaId || 'suelto'}" data-f-repuesto="${lineaId || ''}" novalidate>
     <div class="fila-campos">${campo({ nombre: 'descripcion', etiqueta: 'Repuesto', requerido: true })}${campo({ nombre: 'cantidad', etiqueta: 'Cantidad', valor: '1', attrs: 'inputmode="decimal"' })}${campo({ nombre: 'unidad', etiqueta: 'Unidad', tipo: 'select', opciones: UNIDADES })}</div>
     ${opcionesRadio('origen', [['taller', 'Lo pone el taller'], ['cliente', 'Lo trae el cliente']], 'taller', '¿Quién lo pone?')}
     <div class="fila-campos">${campo({ nombre: 'etapa', etiqueta: 'Estado actual', tipo: 'select', opciones: [['falta_pedir', 'Falta pedir'], ['pedido', 'Ya se pidió'], ['llego', 'Ya está en el taller']] })}
@@ -691,8 +721,9 @@ export function seccionTrabajo(v, app, cat, stock, {soloRepuestos=false}={}) {
   return {
     html: `<section class="bloque" aria-labelledby="t-tra">
       <div class="bloque__cab"><h2 id="t-tra">${soloRepuestos?'Repuestos':'Trabajos'}</h2><p>Llegó no es lo mismo que colocado. El trabajo se marca aparte.</p></div>
-      ${!soloRepuestos ? `<dl class="trabajo-resumen" aria-label="Resumen del trabajo"><div><dt>Conceptos autorizados</dt><dd>${realizados} de ${ejecutables.length} realizados</dd></div><div><dt>Repuestos</dt><dd>${piezasColocadas} de ${v.repuestos.length} colocados</dd></div>${tareas.length ? `<div><dt>Tareas del service</dt><dd>${tareas.filter((t) => t.estado === 'hecho').length} de ${tareas.length} hechas</dd></div>` : ''}</dl>` : ''}
+      ${!soloRepuestos ? `<dl class="tr-tiles" aria-label="Resumen del trabajo"><div><dt>Conceptos autorizados</dt><dd><b>${realizados} de ${ejecutables.length} realizados</b><span class="tr-barra" aria-hidden="true"><i style="width:${ejecutables.length ? Math.round(realizados / ejecutables.length * 100) : 0}%"></i></span></dd></div><div><dt>Repuestos</dt><dd><b>${piezasColocadas} de ${v.repuestos.length} colocados</b><small>${v.repuestos.length - piezasColocadas ? pl(v.repuestos.length - piezasColocadas, 'sin colocar', 'sin colocar') : 'Llegó no es colocado'}</small></dd></div>${tareas.length ? `<div><dt>Tareas del service</dt><dd><b>${tareas.filter((t) => t.estado === 'hecho').length} de ${tareas.length} hechas</b><small>${tareas.filter((t) => t.estado === 'no_aplica').length} no aplican</small></dd></div>` : ''}<div><dt>Responsable</dt><dd><b>${v.responsable ? esc(v.responsable) : 'Sin asignar'}</b><small>${pl(v.productos.length, 'producto usado', 'productos usados')}</small></dd></div></dl>` : ''}
       ${!asignado && app.puede('trabajo.ejecutar') ? aviso(`Esta visita está asignada a ${esc(v.responsable)}. Pedí que te la asignen para registrar avances.`, 'gris') : ''}
+      ${!app.puede('trabajo.ejecutar') && !cerrada(v) ? `<p class="ov-permiso">${icono('candado')}<span>Registrar trabajos corresponde al mecánico asignado o al dueño. Podés consultarlo.</span></p>` : ''}
       ${!soloRepuestos&&tareas.length ? `<div class="panel"><div class="panel__cab"><h3>Tareas del service</h3><span class="muted small">${tareas.filter((t) => t.estado !== 'pendiente').length} de ${tareas.length} confirmadas</span></div>
         <ul class="lista tareas-pos">${tareas.map((t) => `<li><div class="fila"><span>${esc(t.descripcion)}</span>${t.estado === 'hecho' ? chip('Hecho', 'verde', 'check') : t.estado === 'no_aplica' ? chip('No aplica', '', 'menos') : chip('Pendiente', 'violeta', 'reloj')}</div>
           ${t.explicacion ? `<p class="small muted">${esc(t.explicacion)}</p>` : ''}${t.por ? `<p class="xs muted">${esc(t.por)} · ${esc(cuando(t.actualizado_at))}</p>` : ''}
@@ -706,18 +737,19 @@ export function seccionTrabajo(v, app, cat, stock, {soloRepuestos=false}={}) {
           ...(reps.some(r => r.etapa !== 'colocado') ? ['Falta colocar: ' + reps.filter(r => r.etapa !== 'colocado').map(r => r.descripcion).join(', ') + '.'] : []),
           ...(v.tipo === 'service' && l.autorizada_ingreso && tareas.some(t => t.estado === 'pendiente') ? ['Confirmá las tareas del service antes de marcarlo realizado.'] : [])
         ];
-        return `<article class="panel"><div class="panel__cuerpo bloque">
-          <div class="fila"><h3>${esc(l.descripcion)}</h3>${l.realizado_at ? chip('Realizado', 'verde', 'check') : chip('Por hacer', 'teal', 'llave')}</div>
+        return `<article class="panel tr-con${l.realizado_at ? ' hecho' : ''}"><div class="panel__cuerpo bloque">
+          <div class="tr-con-h"><span class="pb-ic pb-tipo-${esc(l.tipo)}" aria-hidden="true">${icono(ICONO_TIPO[l.tipo] || 'documento')}</span><div><h3>${esc(l.descripcion)}</h3><p class="pb-meta">${esc(TIPO_LINEA[l.tipo])} · ${esc(cant(l.cantidad_m, l.unidad))}</p></div>${l.realizado_at ? chip('Realizado', 'verde', 'check') : chip('Por hacer', 'teal', 'llave')}</div>
           ${l.realizado_at ? `<p class="small muted">Realizado por ${esc(l.realizado_por_nombre || '')} · ${esc(cuando(l.realizado_at))}</p>` : ''}
           ${cambio ? aviso('Hay un cambio de este trabajo esperando la respuesta del cliente.', 'ambar', 'reloj') : ''}
-          ${reps.length ? `<ul class="lista">${reps.map(repuestoHTML).join('')}</ul>` : '<p class="muted small">Sin repuestos cargados para este trabajo.</p>'}
-          ${!l.realizado_at && ejecuta && bloqueos.length ? `<p id="bloqueo-trabajo-${l.id}" class="small muted">${bloqueos.map(esc).join(' ')}</p>` : ''}
-          <div class="acciones">${!soloRepuestos && !l.realizado_at && ejecuta ? `<button type="button" class="btn btn-primario btn-chico" data-realizado="${l.id}" ${bloqueos.length ? `disabled aria-describedby="bloqueo-trabajo-${l.id}"` : ''}>${icono('check')}Marcar trabajo realizado</button>` : ''}
+          ${reps.length ? `<ul class="tr-reps">${reps.map(repuestoHTML).join('')}</ul>` : ''}
+          ${!l.realizado_at && ejecuta && bloqueos.length ? `<p id="bloqueo-trabajo-${l.id}" class="tr-bloq">${icono('candado')}<span>${bloqueos.map(esc).join(' ')}</span></p>` : ''}
+          ${!l.realizado_at && !ejecuta && !cerrada(v) ? `<p class="tr-bloq">${icono('candado')}<span>Lo marca el mecánico asignado o el dueño.</span></p>` : ''}
+          <div class="acciones">${!soloRepuestos && !l.realizado_at && ejecuta ? `<button type="button" class="btn btn-primario tr-hecho" data-realizado="${l.id}" ${bloqueos.length ? `disabled aria-describedby="bloqueo-trabajo-${l.id}"` : ''}>${icono('check')}Marcar realizado</button>` : ''}
             ${l.realizado_at && app.sesion.usuario.rol === 'dueno' && !l.cargo_id && !controlado && !cerrada(v) ? `<button type="button" class="btn btn-chico btn-texto" data-deshacer="${l.id}">Corregir: no está realizado</button>` : ''}</div>
           ${gestiona && !l.realizado_at ? formRepuesto(l.id) : ''}
         </div></article>`;
       }).join('') : `<p class="muted">${lineas.length ? 'Todavía no hay trabajos autorizados por el cliente.' : 'Todavía no hay trabajos en el presupuesto.'}</p>`}
-      ${v.repuestos.filter((r) => !r.linea_id).length ? `<div class="panel"><div class="panel__cab"><h3>Repuestos sin trabajo asignado</h3></div><ul class="lista">${v.repuestos.filter((r) => !r.linea_id).map(repuestoHTML).join('')}</ul></div>` : ''}
+      ${v.repuestos.filter((r) => !r.linea_id).length ? `<div class="panel"><div class="panel__cab"><h3>Repuestos sin trabajo asignado</h3></div><ul class="tr-reps">${v.repuestos.filter((r) => !r.linea_id).map(repuestoHTML).join('')}</ul></div>` : ''}
       ${!soloRepuestos && sinRespuesta.length ? `<details class="mas"><summary>Esperan respuesta del cliente (${sinRespuesta.length})</summary><div class="mas__cuerpo"><p>No están autorizados para realizarse todavía.</p><ul>${sinRespuesta.map((l) => `<li>${esc(l.descripcion)}</li>`).join('')}</ul><a class="btn btn-chico" href="#/visitas/${v.id}/presupuesto">Ver presupuesto</a></div></details>` : ''}
       ${noEjec.length ? `<details class="mas"><summary>Trabajos que no se hacen en esta visita (${noEjec.length})</summary><div class="mas__cuerpo"><ul>${noEjec.map((l) => `<li>${esc(l.descripcion)} · ${esc(chipTexto(resp(l)))}</li>`).join('')}</ul></div></details>` : ''}
       ${!soloRepuestos && (v.tipo === 'service' || v.productos.length) ? `<div class="panel"><div class="panel__cab"><h3>Productos usados</h3><span class="muted small">Lo que realmente se usó, con cantidad</span></div>
@@ -788,7 +820,7 @@ export function seccionTrabajo(v, app, cat, stock, {soloRepuestos=false}={}) {
 }
 
 // ---------------- Control y entrega ----------------
-export function seccionControl(v, app) {
+export function seccionControl(v, app, { integrada = false } = {}) {
   const sinLiquidar = (v.presupuesto?.lineas || []).some((l) => l.estado === 'vigente' && resp(l) === 'autoriza' && l.realizado_at && l.importe > 0 && !l.cargo_id);
   const vigente = v.controles.find((c) => c.vigente);
   const anteriores = v.controles.filter((c) => !c.vigente);
@@ -818,8 +850,8 @@ export function seccionControl(v, app) {
   ];
   return {
     html: `<section class="bloque" aria-labelledby="t-ctl">
-      <div class="bloque__cab"><h2 id="t-ctl">Control y entrega</h2><p>Comprobado, listo, entregado y pagado son pasos distintos.</p></div>
-      <dl class="cierre-resumen" aria-label="Estado del cierre">${hitos.map(([nombre, estado]) => `<div><dt>${esc(nombre)}</dt><dd>${esc(estado)}</dd></div>`).join('')}</dl>
+      <div class="bloque__cab"><h2 id="t-ctl">${integrada ? 'Control, retiro y entrega' : 'Control y entrega'}</h2><p>Comprobado, listo, entregado y pagado son pasos distintos.</p></div>
+      ${integrada ? '' : `<dl class="cierre-resumen" aria-label="Estado del cierre">${hitos.map(([nombre, estado]) => `<div><dt>${esc(nombre)}</dt><dd>${esc(estado)}</dd></div>`).join('')}</dl>`}
       ${vigente ? `<div class="panel panel__cuerpo bloque"><div class="fila"><h3>Resultado comprobado</h3>${chip(RES_TXT[vigente.resultado], vigente.resultado === 'resuelto' ? 'verde' : vigente.resultado === 'pendiente' ? 'rojo' : 'ambar', vigente.resultado === 'resuelto' ? 'check' : 'alerta')}</div>
           <p><strong>Cómo se comprobó:</strong> ${esc(vigente.como)}</p>${vigente.nota ? `<p class="muted">${esc(vigente.nota)}</p>` : ''}<p class="xs muted">${esc(vigente.por || '')} · ${esc(cuando(vigente.creado_at))}</p></div>`
         : (v.entregada_at ? '' : bloqueos.length ? aviso(`<strong>Todavía no se puede comprobar el resultado.</strong> ${bloqueos.map(esc).join(' ')}`, 'gris') :
@@ -860,8 +892,70 @@ export function seccionControl(v, app) {
   };
 }
 
+// ---------------- Entrega (0.8) ----------------
+// Une Control y Cobros sin duplicar resúmenes: tarjeta de saldo, «Cierre de la orden» con Control del resultado,
+// Listo para retirar, Liquidación, Cobro y Entrega por separado, y debajo los formularios reales de siempre.
+export function seccionEntrega(v, app) {
+  const dinero = app.puede('ver.dinero');
+  const t = v.totales;
+  const lineas = (v.presupuesto?.lineas || []).filter((l) => l.estado === 'vigente');
+  const sinLiq = lineas.filter((l) => resp(l) === 'autoriza' && l.realizado_at && !l.cargo_id);
+  const aLiquidar = sinLiq.reduce((n, l) => n + l.importe, 0);
+  const vigente = v.controles.find((c) => c.vigente);
+  const pendTrab = lineas.filter((l) => resp(l) === 'autoriza' && !l.realizado_at).length + v.tareas.filter((x) => x.estado === 'pendiente').length;
+  const sinRespuesta = lineas.filter((l) => !resp(l)).length;
+  const saldo = t?.saldo || 0;
+  const regla = app.sesion.taller?.entregaSaldo || { regla: 'recepcion', puedo: true };
+  const REGLA = { recepcion: 'Dueño y recepción pueden entregar con saldo, con confirmación y motivo.', dueno: 'Solo el dueño autoriza entregar con saldo.', ninguno: 'Este taller no entrega con saldo pendiente.' };
+  const fila = (estado, titulo, texto, extra = '') => `<li class="ci-${estado}"><span class="ci-ic" aria-hidden="true">${icono({ ok: 'check', warn: 'alerta', lock: 'candado', pend: 'reloj' }[estado])}</span><div><b>${titulo}</b><small>${texto}</small>${extra}</div><span class="sr">: ${{ ok: 'hecho', warn: 'pendiente con aviso', lock: 'bloqueado', pend: 'pendiente' }[estado]}</span></li>`;
+  const control = vigente ? fila(vigente.resultado === 'resuelto' ? 'ok' : 'warn', 'Control del resultado', esc(RES_TXT[vigente.resultado]))
+    : sinRespuesta || pendTrab ? fila('lock', 'Control del resultado', esc([sinRespuesta ? pl(sinRespuesta, 'concepto sin respuesta', 'conceptos sin respuesta') : '', pendTrab ? pl(pendTrab, 'trabajo o tarea sin terminar', 'trabajos o tareas sin terminar') : ''].filter(Boolean).join(' · ')) + '.')
+    : fila('pend', 'Control del resultado', 'Falta comprobar el resultado antes de marcarlo listo.');
+  const listo = v.lista_at ? fila('ok', 'Listo para retirar', `Desde ${esc(fechaHora(v.lista_at))}. Listo no es entregado.`) : fila(vigente ? 'pend' : 'lock', 'Listo para retirar', vigente ? 'Se marca cuando el auto está para retirar.' : 'Se marca después del control.');
+  const liq = !dinero ? '' : sinLiq.length ? fila('warn', 'Liquidación', `A liquidar: <b class="num">${pesos(aLiquidar)}</b> (lo realizado).`) : t?.liquidado ? fila('ok', 'Liquidación', `Liquidado <b class="num">${pesos(t.liquidado)}</b>.`) : fila('pend', 'Liquidación', 'Se liquida solo lo realizado. Lo postergado o rechazado no se suma.');
+  const cobro = !dinero ? '' : t?.liquidado && saldo <= 0 ? fila('ok', 'Cobro', t.aFavor ? `Saldo a favor del cliente: <b class="num">${pesos(t.aFavor)}</b>.` : `Cobrado <b class="num">${pesos(t.cobrado)}</b>. Sin saldo.`) : t?.liquidado ? fila('warn', 'Cobro', `Saldo pendiente: <b class="num">${pesos(saldo)}</b>.`) : fila('pend', 'Cobro', t?.cobrado ? `Anticipos: <b class="num">${pesos(t.cobrado)}</b>. El saldo se fija al liquidar.` : 'El saldo se fija al liquidar.');
+  const motivoEntrega = v.entregada_at ? '' : !v.lista_at ? 'Primero tiene que estar listo para retirar.' : sinLiq.length ? 'Hay trabajos realizados sin liquidar. Liquidá antes de entregar.' : saldo > 0 && !regla.puedo ? (regla.regla === 'ninguno' ? 'La regla del taller es no entregar con saldo: registrá el pago antes.' : 'Solo el dueño autoriza entregar con saldo.') : '';
+  const entrega = v.entregada_at ? fila('ok', 'Entrega', `Entregado ${esc(fechaHora(v.entregada_at))}.${v.entrega_saldo ? ` Retiró con saldo de <b class="num">${pesos(v.entrega_saldo)}</b>.` : ''}`)
+    : fila(motivoEntrega ? 'lock' : 'pend', 'Entrega', esc(REGLA[regla.regla] || REGLA.recepcion), motivoEntrega ? `<p class="ci-motivo">${icono('candado')}${esc(motivoEntrega)}</p>` : '');
+  const saldoGrande = !dinero || !t ? (v.entregada_at ? 'Entregado' : v.lista_at ? 'Listo para retirar' : vigente ? 'Resultado comprobado' : 'Falta comprobar')
+    : !t.liquidado ? 'Sin fijar' : t.aFavor ? 'A favor ' + pesos(t.aFavor) : saldo > 0 ? pesos(saldo) : 'Sin saldo';
+  const ctl = seccionControl(v, app, { integrada: true });
+  const cob = dinero ? seccionCobros(v, app, { integrada: true }) : null;
+  return {
+    html: `<section class="en-card${dinero && t && t.liquidado && saldo > 0 ? ' debe' : ''}" aria-labelledby="en-t">
+        <span class="en-lbl" id="en-t">${dinero ? 'Saldo' : 'Cierre'}</span><b class="en-big num">${esc(saldoGrande)}</b>
+        <small>${dinero && t && !t.liquidado ? 'Se fija al liquidar lo realizado' : v.entregada_at ? 'La orden queda en el historial' : 'Listo, entregado y cobrado son pasos distintos'}</small>
+        ${dinero && t ? `<dl class="en-dims"><div><dt>Autorizado</dt><dd class="num">${pesos(t.autorizado)}</dd></div><div><dt>Realizado</dt><dd class="num">${pesos(t.realizado)}</dd></div><div><dt>Liquidado</dt><dd class="num">${t.liquidado ? pesos(t.liquidado) : 'Sin liquidar'}</dd></div><div><dt>Cobrado</dt><dd class="num">${pesos(t.cobrado)}</dd></div></dl>` : ''}
+        <button type="button" class="btn btn-primario btn-full" data-card-accion hidden></button>
+      </section>
+      <section class="en-cierre" aria-labelledby="en-cierre-t"><h2 id="en-cierre-t">Cierre de la orden</h2><ol class="ci">${control}${listo}${liq}${cobro}${entrega}</ol></section>
+      ${ctl.html}${cob ? cob.html : ''}`,
+    enlazar(raiz) {
+      ctl.enlazar(raiz);
+      cob?.enlazar(raiz);
+      // Acción de la tarjeta: el mismo control de abajo (liquidar, pago o entrega). Nunca llama sola a la API.
+      const b = raiz.querySelector('[data-card-accion]');
+      const opciones = [['[data-liquidar]:not([disabled])', `Liquidar ${dinero ? pesos(aLiquidar) : ''}`.trim()], ['#f-pago', t?.liquidado ? 'Registrar pago' : 'Registrar anticipo', true], ['#f-entrega', 'Registrar entrega', true], ['[data-lista]', 'Marcar listo para retirar'], ['#f-control', 'Registrar control', true]];
+      for (const [sel, txt, form] of opciones) {
+        const obj = raiz.querySelector(sel);
+        if (!obj || v.anulada_at) continue;
+        // Con conceptos sin respuesta o trabajos sin terminar, la tarjeta no propone controlar ni marcar listo.
+        if ((sel === '#f-control' || sel === '[data-lista]') && (sinRespuesta || pendTrab)) continue;
+        b.textContent = txt; b.hidden = false;
+        b.onclick = () => {
+          if (!form) return obj.click();
+          obj.closest('details')?.setAttribute('open', '');
+          obj.scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+          obj.querySelector('input:not([type=hidden]):not([disabled]), select, textarea')?.focus({ preventScroll: true });
+        };
+        break;
+      }
+    }
+  };
+}
+
 // ---------------- Cobros ----------------
-export function seccionCobros(v, app) {
+export function seccionCobros(v, app, { integrada = false } = {}) {
   const t = v.totales;
   const realizadoSinLiquidar = (v.presupuesto?.lineas || []).filter((l) => l.estado === 'vigente' && resp(l) === 'autoriza' && l.realizado_at && !l.cargo_id);
   const anulados = new Set(v.cuenta.filter((m) => m.anula_id).map((m) => m.anula_id));
@@ -875,8 +969,8 @@ export function seccionCobros(v, app) {
   const TIPO = { cargo: 'Liquidación', pago: 'Pago', devolucion_dinero: 'Devolución de dinero', nota_credito: 'Nota de crédito', anulacion: 'Anulación' };
   return {
     html: `<section class="bloque" aria-labelledby="t-cob">
-      <div class="bloque__cab"><h2 id="t-cob">Cobros de esta visita</h2><p>Documentos internos, sin validez fiscal.</p></div>
-      <div class="montos">
+      <div class="bloque__cab"><h2 id="t-cob">${integrada ? 'Liquidación, cobros y movimientos' : 'Cobros de esta visita'}</h2><p>Documentos internos, sin validez fiscal.</p></div>
+      <div class="montos"${integrada ? ' hidden' : ''}>
         <div class="monto"><span>Autorizado</span><b class="num">${pesos(t.autorizado)}</b></div>
         <div class="monto"><span>Realizado</span><b class="num">${pesos(t.realizado)}</b><small>Trabajos terminados</small></div>
         <div class="monto"><span>Liquidado</span><b class="num">${t.liquidado?pesos(t.liquidado):'Sin liquidar'}</b><small>Importe a cobrar fijado</small></div>
