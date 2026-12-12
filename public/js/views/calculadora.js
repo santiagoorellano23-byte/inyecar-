@@ -1,6 +1,6 @@
 // Calculadora de mano de obra: horas × valor hora del taller, con antecedentes propios. Funciona sin IA.
-import { get } from '../api.js?v=0.7.1';
-import { esc, icono, pesos, cant, fecha, campo, aviso, copiar, aEntradaDinero } from '../ui.js?v=0.7.1';
+import { get } from '../api.js?v=0.7.2';
+import { esc, icono, pesos, cant, fecha, campo, aviso, copiar, aEntradaDinero } from '../ui.js?v=0.7.2';
 
 export default async function calculadora({ query, app }) {
   const cat = await get('/api/catalogos');

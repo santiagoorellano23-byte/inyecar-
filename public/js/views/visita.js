@@ -2,16 +2,18 @@
 // bloqueos, responsable y retiro) e interior B: «Ahora» con la sección que corresponde atender o la pedida por el
 // enlace, el dinero según permisos y «Toda la orden» con las demás secciones desplegables. Las secciones y sus
 // acciones son las de visita-partes.js: mismos servicios, permisos y validaciones del servidor.
-import { get, post, put, claveDeEnvio } from '../api.js?v=0.7.1';
-import { esc, chipSituacion, cuando, fecha, km, pesos, campo, alEnviar, toast, confirmar, hayCambiosSinGuardar } from '../ui.js?v=0.7.1';
-import { seccionRevision, seccionPresupuesto, seccionTrabajo, seccionControl, seccionCobros, seccionArchivos } from './visita-partes.js?v=0.7.1';
-import { resumenOrden } from '../orden-presentacion.js?v=0.7.1';
-import { vistaEstadoIngreso } from '../estado-ingreso.js?v=0.7.1';
-import { ic, placa, logoMarca, cabecera, ETAPAS_ORDEN } from '../diseno.js?v=0.7.1';
+import { get, post, put, claveDeEnvio } from '../api.js?v=0.7.2';
+import { esc, chipSituacion, cuando, fecha, km, pesos, campo, alEnviar, toast, confirmar, hayCambiosSinGuardar } from '../ui.js?v=0.7.2';
+import { seccionRevision, seccionPresupuesto, seccionTrabajo, seccionControl, seccionCobros, seccionArchivos } from './visita-partes.js?v=0.7.2';
+import { resumenOrden } from '../orden-presentacion.js?v=0.7.2';
+import { vistaEstadoIngreso } from '../estado-ingreso.js?v=0.7.2';
+import { ic, placa, logoMarca, cabecera, ETAPAS_ORDEN } from '../diseno.js?v=0.7.2';
 
 // [ruta, título, ícono]. Las rutas son las de siempre (#/visitas/:id/:seccion).
 const SECCIONES = [['resumen', 'Resumen', 'description'], ['revision', 'Revisión', 'search'], ['presupuesto', 'Presupuesto y autorizaciones', 'receipt_long'], ['trabajo', 'Trabajos', 'build'], ['repuestos', 'Repuestos', 'inventory_2'], ['control', 'Control y entrega', 'task_alt'], ['cobros', 'Dinero', 'payments'], ['archivos', 'Archivos y mensajes', 'photo_library'], ['historial', 'Historial', 'history']];
 const ETAPA = { revision: 1, presupuesto: 2, autorizacion: 2, repuesto: 3, trabajo: 3, control: 3, controlada: 3, lista: 4 };
+const DESTINOS_ETAPA = ['resumen', 'revision', 'presupuesto', 'trabajo', 'control'];
+const ICONOS_ETAPA = ['directions_car', 'search', 'receipt_long', 'build', 'task_alt'];
 // Sección abierta en «Toda la orden», por orden: se conserva al guardar y recargar la pantalla.
 const abiertas = new Map();
 
@@ -39,7 +41,7 @@ function resumenDe(v, k, dinero) {
   if (k === 'resumen') return [v.motivo, v.adjuntos.length ? `${v.adjuntos.length} archivo${v.adjuntos.length === 1 ? '' : 's'}` : ''].filter(Boolean).join(' · ');
   if (k === 'revision') return v.revision ? `${v.hallazgos.length} hallazgo${v.hallazgos.length === 1 ? '' : 's'}` : v.tipo === 'service' ? 'Service: según plantilla' : 'Sin registrar';
   if (k === 'presupuesto') { const n = v.presupuesto?.lineas?.length || 0; return n ? `${n} línea${n === 1 ? '' : 's'}${dinero && t ? ' · autorizado ' + pesos(t.autorizado) : ''}` : 'Sin presupuesto'; }
-  if (k === 'trabajo') { const h = v.tareas.filter((x) => x.estado === 'hecha').length; return v.tareas.length ? `${h} de ${v.tareas.length} tareas` : 'Sin tareas'; }
+  if (k === 'trabajo') { const h = v.tareas.filter((x) => x.estado === 'hecho').length; return v.tareas.length ? `${h} de ${v.tareas.length} tareas realizadas` : 'Sin tareas'; }
   if (k === 'repuestos') return v.repuestos.length ? `${v.repuestos.length} repuesto${v.repuestos.length === 1 ? '' : 's'}` : 'Sin repuestos';
   if (k === 'control') return v.entregada_at ? 'Entregado ' + fecha(v.entregada_at) : v.controles.some((c) => c.vigente) ? 'Comprobado' : 'Pendiente';
   if (k === 'cobros') return !t ? '' : t.liquidado ? (t.saldo > 0 ? 'Saldo ' + pesos(t.saldo) : t.aFavor ? 'A favor ' + pesos(t.aFavor) : 'Sin saldo') : 'Saldo al liquidar';
@@ -93,7 +95,8 @@ export default async function visita({ params, app }) {
     else if (sec === 'cobros' && dinero) p = seccionCobros(v, app);
     else if (sec === 'archivos') p = seccionArchivos(v, app, avisos);
     else if (sec === 'historial') p = { html: `${vistaEstadoIngreso(v)}<section class="bloque"><h2>Historial y notas del equipo</h2>${app.puede('adjuntos.subir') && !cerrada && (app.sesion.usuario.rol !== 'mecanico' || !v.responsable_id || v.responsable_id === app.sesion.usuario.id) ? `<form class="form" id="f-nota" novalidate>${campo({ nombre: 'texto', etiqueta: 'Nota interna', tipo: 'textarea', requerido: true, attrs: 'maxlength="1000"', ayuda: 'Solo para el equipo del taller. No agrega trabajos, cargos ni autorizaciones.' })}<button class="btn btn-primario" type="submit">Guardar nota</button></form>` : ''}</section>`, enlazar(raiz) { const f = raiz.querySelector('#f-nota'); if (f) alEnviar(f, async (d) => { await post(`/api/visitas/${v.id}/notas`, d, { idempotencia: claveDeEnvio(f) }); delete f.dataset.sucio; toast('Nota guardada en el historial.'); app.recargar(); }); } };
-    if (p && ['control', 'archivos'].includes(sec)) p.html = vistaEstadoIngreso(v) + p.html;
+    if (p && sec === 'control') p.html += vistaEstadoIngreso(v);
+    if (p && sec === 'archivos') p.html = vistaEstadoIngreso(v) + p.html;
     if (p && ['archivos', 'historial'].includes(sec)) p.html += actividad;
     return p;
   };
@@ -108,35 +111,39 @@ export default async function visita({ params, app }) {
   const auto = [v.vehiculo.marca, v.vehiculo.modelo].filter(Boolean).join(' ') || 'Vehículo sin datos';
   const detalleAuto = [v.vehiculo.version_txt, v.vehiculo.anio].filter(Boolean).join(' · ');
   const bloqueos = v.operacion?.bloqueos || [];
+  const bloqueosEnOtraSeccion = bloqueos.filter((b) => b.seccion !== ahora);
   const tituloAhora = cerrada ? (v.anulada_at ? 'Orden anulada' : 'Orden entregada') : ahora === natural ? 'Ahora: ' + (paso?.texto || v.situacion.texto).toLowerCase() : SECCIONES.find((s) => s[0] === ahora)[1];
   const icAhora = cerrada ? (v.anulada_at ? 'block' : 'history') : SECCIONES.find((s) => s[0] === ahora)[2];
+  const indicacionAhora = paso ? v.situacion.paso : ({ autorizacion: 'La respuesta del cliente la registra recepción o administración.', presupuesto: 'El presupuesto lo prepara recepción o administración.' })[v.situacion.clave] || v.situacion.paso;
+  const etapaSeleccionada = ({ resumen: 0, revision: 1, presupuesto: 2, trabajo: 3, repuestos: 3, control: 4, cobros: 4 })[ahora];
 
   return {
     titulo: `${v.vehiculo.patente || 'Sin patente'} · Orden ${v.numero}`,
     html: `<div class="o-grid"><div class="o-izq">
       ${cabecera({ titulo: `Orden N.º ${esc(v.numero)}`, sub: v.tipo === 'service' ? 'Service' : 'Revisión / reparación', volver: '#/trabajos', ayuda: 'guia' })}
       <section class="heroe" aria-label="Vehículo y progreso de la orden">
-        <div class="h-id">${logoMarca(v.vehiculo.marca, { grande: true })}${placa(v.vehiculo.patente, { grande: true })}</div>
+        <div class="o-auto"><div class="h-id">${logoMarca(v.vehiculo.marca)}${placa(v.vehiculo.patente)}</div>
         <div class="h-mod"><b>${esc(auto)}</b>${detalleAuto ? `<small>${esc(detalleAuto)}</small>` : ''}
-          <small>${esc(v.contacto_nombre || 'Sin cliente')}${v.contacto_telefono ? ` · <a class="tel" href="tel:${esc(v.contacto_telefono.replace(/[^\d+]/g, ''))}">${ic('call')}${esc(v.contacto_telefono)}</a>` : ' · <span class="sindato">sin teléfono</span>'}</small></div>
-        <ol class="pasos ${v.anulada_at ? 'anulada' : ''}" aria-label="${esc(etapaTxt)}">${ETAPAS_ORDEN.map((t, i) => { const cls = v.anulada_at ? 'x' : i < e ? 'h' : i === e ? 'a' : '';
-          return `<li class="${cls}" ${i === e ? 'aria-current="step"' : ''}><span>${cls === 'h' ? ic('check') : ''}</span><small>${i === 2 ? '<span class="lg">Presupuesto</span><span class="ct">Presup.</span>' : t}</small></li>`; }).join('')}</ol>
+          <small>${esc(v.contacto_nombre || 'Sin cliente')}${v.contacto_telefono ? ` · <a class="tel" href="tel:${esc(v.contacto_telefono.replace(/[^\d+]/g, ''))}">${ic('call')}${esc(v.contacto_telefono)}</a>` : ' · <span class="sindato">sin teléfono</span>'}</small></div></div>
+        <nav aria-label="Etapas de la orden. ${esc(etapaTxt)}"><ol class="pasos ${v.anulada_at ? 'anulada' : ''}">${ETAPAS_ORDEN.map((t, i) => { const cls = v.anulada_at ? 'x' : i < e ? 'h' : i === e ? 'a' : '';
+          return `<li class="${cls}"><a href="#/visitas/${v.id}/${DESTINOS_ETAPA[i]}" ${i === etapaSeleccionada ? 'aria-current="page"' : ''} aria-label="${esc(t)}${i === e && !cerrada ? ', etapa actual' : ''}"><span class="paso-icono">${ic(ICONOS_ETAPA[i])}</span><small>${i === 2 ? '<span class="lg">Presupuesto</span><span class="ct">Presup.</span>' : t}</small></a></li>`; }).join('')}</ol></nav>
         <p class="pasos-actual" aria-hidden="true">${esc(v.anulada_at ? 'Orden anulada' : v.entregada_at ? 'Entregado' : `${ETAPAS_ORDEN[e]} · etapa ${e + 1} de 5`)}</p>
         <div class="t-chips">${v.anulada_at ? `<span class="chip err">${ic('block')}Anulada</span>` : chipSituacion(v.situacion)}${!cerrada ? bloqueos.map((b) => `<span class="chip warn">${ic('hourglass_top')}${esc(b.texto)}</span>`).join('') : ''}${v.prioridad === 'alta' && !cerrada ? `<span class="chip err">${ic('priority_high')}Urgente</span>` : ''}${v.lista_at && !cerrada ? `<span class="chip">${ic('directions_car')}Entrega pendiente</span>` : ''}</div>
         <div class="o-meta"><span class="o-meta-i">${ic('person')}${v.responsable ? esc(v.responsable) : '<span class="sindato">Sin responsable</span>'}</span><span class="o-meta-i">${ic('schedule')}${v.retiro_acordado ? (v.entregada_at ? 'Retiro acordado ' : 'Retiro ') + esc(cuando(v.retiro_acordado)) : '<span class="sindato">Retiro a confirmar</span>'}</span></div>
       </section>
     </div>
     <div class="o-der">
+      ${dinero && ahora === 'control' ? dineroTira(v.totales) : ''}
       <section class="ahora" aria-labelledby="ahora-t"><h2 id="ahora-t">${ic(icAhora)}${esc(tituloAhora)}</h2>
         ${v.anulada_at ? `<p class="aviso-in err">${ic('block')}<span>Anulada: ${esc(v.anulada_motivo || '')}. Se conserva todo su historial; solo consulta.</span></p>` : v.entregada_at ? `<p class="aviso-in">${ic('task_alt')}<span>Entregado ${esc(cuando(v.entregada_at))}.</span></p>` : ''}
-        ${!cerrada && ahora === natural ? `<p class="ahora-txt">${esc(v.situacion.paso)}</p>` : ''}
+        ${!cerrada && ahora === natural ? `<p class="ahora-txt">${esc(indicacionAhora)}</p>` : ''}
         ${!cerrada && ahora !== natural ? `<p class="nota">${ic('info')}<span>Lo próximo en esta orden: ${esc((paso?.texto || v.situacion.texto).toLowerCase())}. <a href="#/visitas/${v.id}/${natural}">Ir</a></span></p>` : ''}
-        ${!cerrada && bloqueos.length ? `<ul class="lista-d densa">${bloqueos.map((b) => `<li><a class="li-b" href="#/visitas/${v.id}/${b.seccion}"><span class="li-ic">${ic('hourglass_top')}</span><span class="li-t"><b>${esc(b.texto)}</b></span>${ic('chevron_right')}</a></li>`).join('')}</ul>` : ''}
+        ${!cerrada && bloqueosEnOtraSeccion.length ? `<ul class="lista-d densa">${bloqueosEnOtraSeccion.map((b) => `<li><a class="li-b" href="#/visitas/${v.id}/${b.seccion}"><span class="li-ic">${ic('hourglass_top')}</span><span class="li-t"><b>${esc(b.texto)}</b></span>${ic('chevron_right')}</a></li>`).join('')}</ul>` : ''}
         ${paso?.accion ? `<button type="button" class="btn btn-primario btn-full" data-paso="${paso.accion}">${ic('task_alt')}${esc(paso.texto)}</button>` : ''}
         <div class="ahora-cuerpo"><div class="seccion-orden" data-seccion-cuerpo>${parteAhora ? parteAhora.html : ''}</div></div>
         ${!cerrada && app.puede('adjuntos.subir') ? `<button type="button" class="btn btn-texto" data-registrar>${ic('add')}Registrar otra cosa…</button>` : ''}
       </section>
-      ${dinero && ahora !== 'cobros' ? dineroTira(v.totales) : ''}
+      ${dinero && !['cobros', 'control'].includes(ahora) ? dineroTira(v.totales) : ''}
       <section class="acordeon" aria-labelledby="toda-t"><h2 id="toda-t">Toda la orden</h2>
         ${resto.map(([k, t, i]) => `<details class="ac-i" data-sec="${k}" ${k === abierta ? 'open' : ''}><summary><span class="li-ic">${ic(i)}</span><span class="li-t"><b>${t}</b><small>${esc(resumenDe(v, k, dinero))}</small></span>${ic('expand_more', 'giro')}</summary><div class="ac-c" data-cuerpo></div></details>`).join('')}
       </section>

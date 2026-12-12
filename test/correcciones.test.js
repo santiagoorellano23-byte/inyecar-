@@ -104,6 +104,31 @@ test('Respuesta perdida despues de guardar: pantalla informa incertidumbre y rei
   assert.equal(actual.totales.cobrado, 100000);
 });
 
+test('Un cobro incierto de una orden no modifica otra al consultarla ni al reintentar', async () => {
+  const a = await lista('REG006', '140500');
+  const b = await lista('REG007', '90000');
+  await c.post(`/api/visitas/${a.id}/pagos`, { importe: '50000', medio: 'efectivo' }, { idempotencia: 'anticipo-orden-a' });
+  await c.post(`/api/visitas/${a.id}/liquidar`, {});
+  const antesB = (await c.get(`/api/visitas/${b.id}`)).visita;
+  const rutaA = `${e.base}/api/visitas/${a.id}/pagos`;
+  const cuerpo = { importe: '20000', medio: 'efectivo' };
+  const op = { idempotencia: 'pago-incierto-orden-a', cabeceras: { Cookie: c.cookie } };
+  const fetchReal = globalThis.fetch;
+  try {
+    globalThis.fetch = async (...args) => { const res = await fetchReal(...args); await res.arrayBuffer(); throw new TypeError('Respuesta perdida'); };
+    await assert.rejects(postPantalla(rutaA, cuerpo, op), (err) => err.datos.guardadoSinConfirmar === true);
+  } finally { globalThis.fetch = fetchReal; }
+  const despuesB = (await c.get(`/api/visitas/${b.id}`)).visita;
+  assert.deepEqual(despuesB.totales, antesB.totales);
+  assert.deepEqual(despuesB.cuenta, antesB.cuenta);
+  assert.equal((await postPantalla(rutaA, cuerpo, op)).repetido, true);
+  const despuesA = (await c.get(`/api/visitas/${a.id}`)).visita;
+  assert.equal(despuesA.totales.cobrado, 7000000);
+  assert.equal(despuesA.totales.saldo, 7050000);
+  assert.equal(despuesA.cuenta.filter((m) => m.tipo === 'pago').length, 2);
+  assert.deepEqual((await c.get(`/api/visitas/${b.id}`)).visita.cuenta, antesB.cuenta);
+});
+
 test('Respuesta JSON interrumpida no se informa como exito', async () => {
   const fetchReal = globalThis.fetch;
   try {

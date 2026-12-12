@@ -1,13 +1,13 @@
 // Secciones de la visita. Cada una devuelve { html, enlazar(raiz) } y vuelve a dibujar con datos del servidor tras cada acción.
-import { api, get, post, put, claveDeEnvio } from '../api.js?v=0.7.1';
+import { api, get, post, put, claveDeEnvio } from '../api.js?v=0.7.2';
 import {
   esc, icono, pesos, cant, km, fecha, fechaHora, cuando, chip, chipRespuesta, chipEtapa, ETAPAS, TIPO_LINEA, MEDIOS, UNIDADES, CANALES, campo, opcionesRadio, casilla,
   alEnviar, toast, confirmar, aviso, leerForm, mostrarError, limpiarErrores, aEntradaDinero, aEntradaCant, copiar, numeroEntrada, revisarPago
-} from '../ui.js?v=0.7.1';
-import { qrSVG } from '../qr-util.js?v=0.7.1';
-import {catalogoPresupuesto,enlazarCatalogoPresupuesto} from '../presupuesto-pos.js?v=0.7.1';
-import {normalizar} from '../seleccion-rapida.js?v=0.7.1';
-import {vistaHallazgos,enlazarHallazgos} from '../hallazgos.js?v=0.7.1';
+} from '../ui.js?v=0.7.2';
+import { qrSVG } from '../qr-util.js?v=0.7.2';
+import {catalogoPresupuesto,enlazarCatalogoPresupuesto} from '../presupuesto-pos.js?v=0.7.2';
+import {normalizar} from '../seleccion-rapida.js?v=0.7.2';
+import {vistaHallazgos,enlazarHallazgos} from '../hallazgos.js?v=0.7.2';
 
 const resp = (l) => l.respuesta?.respuesta || (l.autorizada_ingreso ? 'autoriza' : null);
 const RESULTADOS = [['resuelto', 'Resuelto y comprobado', 'check'], ['mejoro', 'Mejoró, pero falta resolver', 'alerta'], ['no_reproducido', 'No se pudo reproducir el problema', 'info'], ['pendiente', 'Sigue pendiente', 'reloj']];
@@ -310,8 +310,8 @@ export function seccionPresupuesto(v, app, cat) {
   ];
   const partes = tiles.map(([k, , imp, n]) => [k, dinero ? imp || 0 : n]).filter(([, x]) => x > 0);
   const resumen = !vigentes.length ? '' : `<div class="pb-sum">
-      <div class="pb-total">${dinero ? `<div><span class="pb-lbl">Total presupuestado</span><b class="pb-big num">${pesos(t.presupuestado)}</b></div>` : '<span class="pb-lbl">Estado de las líneas vigentes</span>'}<span class="pb-chip">${pl(vigentes.length, 'línea', 'líneas')}</span></div>
-      ${partes.length ? `<div class="pb-barra" aria-hidden="true">${partes.map(([k, x]) => `<span class="pb-s-${k}" style="flex:${x}"></span>`).join('')}</div>` : ''}
+      <div class="pb-hero"><div class="pb-total">${dinero ? `<div><span class="pb-lbl">Total presupuestado</span><b class="pb-big num">${pesos(t.presupuestado)}</b></div>` : '<span class="pb-lbl">Estado de las líneas vigentes</span>'}<span class="pb-chip">${pl(vigentes.length, 'línea', 'líneas')}</span></div>
+      ${partes.length ? `<div class="pb-barra" aria-hidden="true">${partes.map(([k, x]) => `<span class="pb-s-${k}" style="flex:${x}"></span>`).join('')}</div>` : ''}</div>
       <div class="pb-tiles">${tiles.map(([k, rotulo, imp, n, txt]) => `<div class="pb-tile${n ? '' : ' cero'}${k === 'pend' && n ? ' atento' : ''}"><span class="pb-lg"><span class="pb-dot pb-s-${k}"></span>${rotulo}</span>
         <b class="num">${dinero ? pesos(imp || 0) : pl(n, 'trabajo', 'trabajos')}</b><small>${dinero ? txt : k === 'ok' && n ? `${hechos} hecho${hechos === 1 ? '' : 's'} · ${aut.length - hechos} por hacer` : ''}</small></div>`).join('')}</div>
       ${dinero && t.cambiosPendientes ? `<p class="pb-nota">${icono('info', 'i-sm')}Mientras un cambio espera respuesta, lo autorizado antes sigue contando como autorizado.</p>` : ''}
@@ -380,6 +380,7 @@ export function seccionPresupuesto(v, app, cat) {
       ${!vigentes.length ? `<div class="pb-vacio"><span class="pb-vacio-ic">${icono('documento')}</span><b>Todavía no hay presupuesto</b><p>${v.tipo === 'revision' ? 'Se prepara con lo que surge de la revisión.' : 'Si el importe del service se acordó, podés cargarlo acá.'} Hasta que el cliente responda, nada queda autorizado.</p></div>` : ''}
       ${!dinero ? `<p class="pb-aviso" role="note">${icono('info')}<span>Ves qué está autorizado y qué no. Los importes los ve recepción o el dueño.</span></p>` : ''}
       ${resumen}
+      ${puedePrep ? `<div class="pb-rapidos" role="group" aria-label="Agregar concepto al presupuesto"><button type="button" data-concepto="mano_obra">${icono('llave')}Mano de obra</button><button type="button" data-concepto="repuesto">${icono('caja')}Repuesto</button><button type="button" data-concepto="otro">${icono('mas')}Otro</button></div>` : ''}
       ${ok ? `<p class="pb-aviso pb-aviso-ok" role="status">${icono('check')}<span><b>${esc(ok.titulo)}</b><br>${esc(ok.texto)}</span></p>` : ''}
       ${vigentes.length ? `<div class="pb-lh"><h3>Trabajos y repuestos</h3><span>Tocá una línea para ver el detalle</span></div><ul class="pb-lista">${vigentes.map(filaHTML).join('')}</ul>` : ''}
       ${otras.length ? `<details class="mas pb-otras"><summary>Líneas reemplazadas o rechazadas (${otras.length})</summary><ul class="pb-lista">${otras.map(filaHTML).join('')}</ul></details>` : ''}
@@ -589,17 +590,29 @@ export function seccionPresupuesto(v, app, cat) {
       if (fp) {
         const cont = fp.querySelector('[data-lineas]');
         const total = () => {
-          let s = 0;
+          let s = 0, incompleto = false;
           cont.querySelectorAll('[data-linea]').forEach((x) => {
-            const q = Number(String(x.querySelector('[name="cantidad"]').value || '1').replace(',', '.')) || 0;
+            const cantidad = x.querySelector('[name="cantidad"]').value.trim();
+            const q = numeroEntrada(cantidad);
             const pr = String(x.querySelector('[name="precio"]').value || '').replace(/\$|\s/g, '');
-            const pn = /,/.test(pr) ? Number(pr.replace(/\./g, '').replace(',', '.')) : /^\d{1,3}(\.\d{3})+$/.test(pr) ? Number(pr.replace(/\./g, '')) : Number(pr) || 0;
-            const importe=Math.round(q*pn*100);s += importe;
-            const out=x.querySelector('[data-subtotal]');if(out)out.textContent=pesos(importe);
+            const enUso = !!(pr || x.querySelector('[name="descripcion"]').value.trim());
+            const pn = numeroEntrada(pr);
+            const aviso = enUso && !pr ? 'Falta precio' : enUso && (!Number.isFinite(pn) || pn < 0) ? 'Revisá el precio' : enUso && (!cantidad || !Number.isFinite(q) || q <= 0) ? 'Revisá la cantidad' : '';
+            if (aviso) incompleto = true;
+            const importe=aviso || !enUso ? 0 : Math.round(q*pn*100);s += importe;
+            const out=x.querySelector('[data-subtotal]');if(out)out.textContent=aviso || pesos(importe);
           });
-          fp.querySelector('[data-total]').textContent = `${pesos(s)}`;
+          fp.querySelector('[data-total]').textContent = incompleto ? 'Total incompleto' : pesos(s);
         };
         const enlazarQuitar = () => cont.querySelectorAll('[data-quitar]').forEach((q) => { q.onclick = () => { q.closest('[data-linea]').remove(); if(!cont.children.length)cont.innerHTML=formLinea(0); enlazarQuitar();total();fp.dataset.sucio='1'; }; });
+        raiz.querySelectorAll('[data-concepto]').forEach((boton) => boton.addEventListener('click', () => {
+          editor.hidden = false;
+          botonAgregar?.setAttribute('aria-expanded', 'true');
+          let fila = [...cont.querySelectorAll('[data-linea]')].find((x) => !x.querySelector('[name="descripcion"]').value.trim() && !x.querySelector('[name="precio"]').value.trim());
+          if (!fila) { cont.insertAdjacentHTML('beforeend', formLinea(cont.children.length, { tipo: boton.dataset.concepto })); fila = cont.lastElementChild; enlazarQuitar(); }
+          fila.querySelector('[name="tipo"]').value = boton.dataset.concepto;
+          fila.querySelector('[name="descripcion"]').focus();
+        }));
         enlazarCatalogoPresupuesto(fp,cat,async elegidos=>{
           const filas=[...cont.querySelectorAll('[data-linea]')];
           const duplicadas=elegidos.filter(l=>filas.some(x=>x.dataset.catalogo===l.clave||normalizar(x.querySelector('[name=descripcion]').value.trim())===normalizar(l.descripcion.trim())));
@@ -641,6 +654,7 @@ const chipTexto = (r) => ({ autoriza: 'autorizado', rechaza: 'no autorizado', po
 export function seccionTrabajo(v, app, cat, stock, {soloRepuestos=false}={}) {
   const lineas = (v.presupuesto?.lineas || []).filter((l) => l.estado === 'vigente');
   const ejecutables = lineas.filter((l) => resp(l) === 'autoriza');
+  const sinRespuesta = lineas.filter((l) => !resp(l));
   const noEjec = lineas.filter((l) => resp(l) && resp(l) !== 'autoriza');
   const yo = app.sesion.usuario;
   const asignado = yo.rol !== 'mecanico' || !v.responsable_id || v.responsable_id === yo.id;
@@ -671,9 +685,12 @@ export function seccionTrabajo(v, app, cat, stock, {soloRepuestos=false}={}) {
     <p class="muted small">Agregar un repuesto no cambia el presupuesto ni la autorización. Si cambia el alcance o el importe, agregalo primero al presupuesto.</p>
     <button class="btn btn-primario" type="submit">${icono('mas')}Agregar repuesto</button></form></div></details>`;
   const tareas = v.tareas;
+  const realizados = ejecutables.filter((l) => l.realizado_at).length;
+  const piezasColocadas = v.repuestos.filter((r) => r.etapa === 'colocado').length;
   return {
     html: `<section class="bloque" aria-labelledby="t-tra">
       <div class="bloque__cab"><h2 id="t-tra">${soloRepuestos?'Repuestos':'Trabajos'}</h2><p>Llegó no es lo mismo que colocado. El trabajo se marca aparte.</p></div>
+      ${!soloRepuestos ? `<dl class="trabajo-resumen" aria-label="Resumen del trabajo"><div><dt>Conceptos autorizados</dt><dd>${realizados} de ${ejecutables.length} realizados</dd></div><div><dt>Repuestos</dt><dd>${piezasColocadas} de ${v.repuestos.length} colocados</dd></div>${tareas.length ? `<div><dt>Tareas del service</dt><dd>${tareas.filter((t) => t.estado === 'hecho').length} de ${tareas.length} hechas</dd></div>` : ''}</dl>` : ''}
       ${!asignado && app.puede('trabajo.ejecutar') ? aviso(`Esta visita está asignada a ${esc(v.responsable)}. Pedí que te la asignen para registrar avances.`, 'gris') : ''}
       ${!soloRepuestos&&tareas.length ? `<div class="panel"><div class="panel__cab"><h3>Tareas del service</h3><span class="muted small">${tareas.filter((t) => t.estado !== 'pendiente').length} de ${tareas.length} confirmadas</span></div>
         <ul class="lista tareas-pos">${tareas.map((t) => `<li><div class="fila"><span>${esc(t.descripcion)}</span>${t.estado === 'hecho' ? chip('Hecho', 'verde', 'check') : t.estado === 'no_aplica' ? chip('No aplica', '', 'menos') : chip('Pendiente', 'violeta', 'reloj')}</div>
@@ -700,6 +717,7 @@ export function seccionTrabajo(v, app, cat, stock, {soloRepuestos=false}={}) {
         </div></article>`;
       }).join('') : `<p class="muted">${lineas.length ? 'Todavía no hay trabajos autorizados por el cliente.' : 'Todavía no hay trabajos en el presupuesto.'}</p>`}
       ${v.repuestos.filter((r) => !r.linea_id).length ? `<div class="panel"><div class="panel__cab"><h3>Repuestos sin trabajo asignado</h3></div><ul class="lista">${v.repuestos.filter((r) => !r.linea_id).map(repuestoHTML).join('')}</ul></div>` : ''}
+      ${!soloRepuestos && sinRespuesta.length ? `<details class="mas"><summary>Esperan respuesta del cliente (${sinRespuesta.length})</summary><div class="mas__cuerpo"><p>No están autorizados para realizarse todavía.</p><ul>${sinRespuesta.map((l) => `<li>${esc(l.descripcion)}</li>`).join('')}</ul><a class="btn btn-chico" href="#/visitas/${v.id}/presupuesto">Ver presupuesto</a></div></details>` : ''}
       ${noEjec.length ? `<details class="mas"><summary>Trabajos que no se hacen en esta visita (${noEjec.length})</summary><div class="mas__cuerpo"><ul>${noEjec.map((l) => `<li>${esc(l.descripcion)} · ${esc(chipTexto(resp(l)))}</li>`).join('')}</ul></div></details>` : ''}
       ${!soloRepuestos && (v.tipo === 'service' || v.productos.length) ? `<div class="panel"><div class="panel__cab"><h3>Productos usados</h3><span class="muted small">Lo que realmente se usó, con cantidad</span></div>
         ${v.productos.length ? `<ul class="lista">${v.productos.map((p) => `<li><div class="fila"><span><strong>${esc(p.descripcion)}</strong> × ${esc(cant(p.cantidad_m, p.unidad))}</span>${ejecuta ? `<button type="button" class="btn btn-chico btn-texto" data-anular-prod="${p.id}">Anular</button>` : ''}</div><p class="xs muted">${p.origen === 'cliente' ? 'Lo trajo el cliente' : p.articulo_id ? 'Descontado del stock' : 'Del taller'} · ${esc(p.por || '')}</p></li>`).join('')}</ul>` : '<div class="panel__cuerpo"><p class="muted small">Todavía no se registraron productos.</p></div>'}
@@ -791,9 +809,16 @@ export function seccionControl(v, app) {
   const bloqueoSaldo = saldo > 0 && !reglaSaldo.puedo
     ? (reglaSaldo.regla === 'ninguno' ? 'La regla de este taller es no entregar con saldo: registrá el pago antes de la entrega.' : 'En este taller solo el dueño autoriza entregar con saldo. Pedile que registre la entrega o cobrá el saldo.')
     : '';
+  const hitos = [
+    ['Resultado', vigente ? 'Comprobado' : 'Sin comprobar'],
+    ['Retiro', v.lista_at ? 'Listo' : 'No está listo'],
+    ...(app.puede('ver.dinero') ? [['Liquidación', sinLiquidar ? 'Pendiente' : v.totales?.liquidado ? 'Liquidado' : 'Sin importe liquidado']] : []),
+    ['Entrega', v.entregada_at ? 'Entregado' : v.anulada_at ? 'Anulada' : 'Pendiente']
+  ];
   return {
     html: `<section class="bloque" aria-labelledby="t-ctl">
       <div class="bloque__cab"><h2 id="t-ctl">Control y entrega</h2><p>Comprobado, listo, entregado y pagado son pasos distintos.</p></div>
+      <dl class="cierre-resumen" aria-label="Estado del cierre">${hitos.map(([nombre, estado]) => `<div><dt>${esc(nombre)}</dt><dd>${esc(estado)}</dd></div>`).join('')}</dl>
       ${vigente ? `<div class="panel panel__cuerpo bloque"><div class="fila"><h3>Resultado comprobado</h3>${chip(RES_TXT[vigente.resultado], vigente.resultado === 'resuelto' ? 'verde' : vigente.resultado === 'pendiente' ? 'rojo' : 'ambar', vigente.resultado === 'resuelto' ? 'check' : 'alerta')}</div>
           <p><strong>Cómo se comprobó:</strong> ${esc(vigente.como)}</p>${vigente.nota ? `<p class="muted">${esc(vigente.nota)}</p>` : ''}<p class="xs muted">${esc(vigente.por || '')} · ${esc(cuando(vigente.creado_at))}</p></div>`
         : (v.entregada_at ? '' : bloqueos.length ? aviso(`<strong>Todavía no se puede comprobar el resultado.</strong> ${bloqueos.map(esc).join(' ')}`, 'gris') :

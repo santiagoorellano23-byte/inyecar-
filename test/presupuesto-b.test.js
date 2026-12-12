@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { levantar } from './entorno.js';
 import { api, claveDeEnvio } from '../public/js/api.js';
 import { pesos } from '../public/js/ui.js';
-import { seccionPresupuesto } from '../public/js/views/visita-partes.js';
+import { seccionPresupuesto, seccionTrabajo } from '../public/js/views/visita-partes.js';
 import { permisosDe } from '../server/permisos.js';
 
 let E, recepcion, marcos, golId;
@@ -48,6 +48,30 @@ test('Presupuesto B: el mecánico ve estados sin importes y no registra respuest
   assert.doesNotMatch(html, /name="r-\d+"|data-abrir-respuesta|data-agregar|data-cambiar/);
   assert.match(texto(html), /Los importes los ve recepción o el dueño/);
   assert.match(texto(html), /Sin respuesta/);
+});
+
+test('Trabajo distingue lo autorizado de lo que espera respuesta del cliente', async () => {
+  const v = await visita(recepcion);
+  const pendientes = v.presupuesto.lineas.filter((l) => l.estado === 'vigente' && !l.respuesta && !l.autorizada_ingreso);
+  const html = seccionTrabajo(v, appDe('recepcion'), { proveedores: [] }, []).html;
+  assert.ok(pendientes.length > 0);
+  assert.match(texto(html), new RegExp(`Esperan respuesta del cliente \\(${pendientes.length}\\)`));
+  for (const l of pendientes) {
+    assert.ok(html.includes(l.descripcion));
+    assert.doesNotMatch(html, new RegExp(`data-realizado="${l.id}"`));
+  }
+  assert.match(texto(html), /No están autorizados para realizarse todavía/);
+});
+
+test('Trabajo cuenta por separado conceptos autorizados y repuestos colocados', async () => {
+  const etiosId = (await recepcion.get('/api/hoy')).presentes.find((x) => x.vehiculo.patente === 'AE 482 KJ').id;
+  const v = (await recepcion.get(`/api/visitas/${etiosId}`)).visita;
+  const autorizadas = v.presupuesto.lineas.filter((l) => l.estado === 'vigente' && (l.respuesta?.respuesta === 'autoriza' || (!l.respuesta && l.autorizada_ingreso)));
+  const hechos = autorizadas.filter((l) => l.realizado_at).length;
+  const piezas = v.repuestos.filter((r) => r.etapa === 'colocado').length;
+  const html = seccionTrabajo(v, appDe('recepcion'), { proveedores: [] }, []).html;
+  assert.match(texto(html), new RegExp(`Conceptos autorizados ${hechos} de ${autorizadas.length} realizados`));
+  assert.match(texto(html), new RegExp(`Repuestos ${piezas} de ${v.repuestos.length} colocados`));
 });
 
 test('Presupuesto B: un cambio sobre una línea se autoriza o se rechaza, no se posterga', async () => {
