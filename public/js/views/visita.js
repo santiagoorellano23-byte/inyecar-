@@ -3,13 +3,13 @@
 // (próxima acción, pendientes, dinero, documentos, actividad) y una barra con la acción principal. La barra no llama
 // a la API: acciona el mismo control de la sección, con sus permisos, confirmaciones e idempotencia.
 // Las secciones son las de visita-partes.js; las rutas de siempre (#/visitas/:id/:seccion) siguen abriendo.
-import { get, post, put, claveDeEnvio } from '../api.js?v=0.8.0';
-import { esc, chipSituacion, cuando, fecha, fechaHora, km, pesos, campo, alEnviar, toast, confirmar, hayCambiosSinGuardar } from '../ui.js?v=0.8.0';
-import { seccionRevision, seccionPresupuesto, seccionTrabajo, seccionEntrega, seccionArchivos } from './visita-partes.js?v=0.8.0';
-import { resumenOrden } from '../orden-presentacion.js?v=0.8.0';
-import { vistaEstadoIngreso } from '../estado-ingreso.js?v=0.8.0';
-import { ic, placa, logoMarca, ibtn, ETAPAS_ORDEN } from '../diseno.js?v=0.8.0';
-import { guardarBorradores, listarBorradores, restaurarBorradores, limpiarAlGuardar } from '../borradores-orden.js?v=0.8.0';
+import { get, post, put, claveDeEnvio } from '../api.js?v=0.8.1';
+import { esc, chipSituacion, cuando, fecha, fechaHora, km, pesos, campo, alEnviar, toast, confirmar, hayCambiosSinGuardar } from '../ui.js?v=0.8.1';
+import { seccionRevision, seccionPresupuesto, seccionTrabajo, seccionEntrega, seccionArchivos } from './visita-partes.js?v=0.8.1';
+import { resumenOrden } from '../orden-presentacion.js?v=0.8.1';
+import { vistaEstadoIngreso } from '../estado-ingreso.js?v=0.8.1';
+import { ic, placa, logoMarca, ibtn, ETAPAS_ORDEN } from '../diseno.js?v=0.8.1';
+import { guardarBorradores, listarBorradores, restaurarBorradores, limpiarAlGuardar } from '../borradores-orden.js?v=0.8.1';
 
 // Rutas por etapa. Trabajo incluye Repuestos y Entrega incluye Cobros: comparten pantalla.
 const DESTINOS_ETAPA = ['resumen', 'revision', 'presupuesto', 'trabajo', 'control'];

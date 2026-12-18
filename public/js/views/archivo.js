@@ -1,6 +1,6 @@
 // Archivo de documentos emitidos: búsqueda por patente, cliente, número o visita.
-import { get } from '../api.js?v=0.8.0';
-import { esc, icono, fechaHora, chip } from '../ui.js?v=0.8.0';
+import { get } from '../api.js?v=0.8.1';
+import { esc, icono, fechaHora, chip } from '../ui.js?v=0.8.1';
 
 export default async function archivo({ query, app }) {
   const q = new URLSearchParams();

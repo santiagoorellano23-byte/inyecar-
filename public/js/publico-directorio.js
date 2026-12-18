@@ -1,6 +1,6 @@
 // Directorio voluntario de talleres del producto.
-import { api } from './api.js?v=0.8.0';
-import { esc } from './ui.js?v=0.8.0';
+import { api } from './api.js?v=0.8.1';
+import { esc } from './ui.js?v=0.8.1';
 
 const main = document.getElementById('contenido');
 try {

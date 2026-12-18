@@ -6,12 +6,13 @@ import {falla, requerido, opcional, isoAhora} from './util.js';
 import {carpetaArchivos} from './config.js';
 
 export const claveIngreso = x => typeof x==='string' && /^[a-zA-Z0-9-]{16,100}$/.test(x);
-export const TIPOS_FOTO_INGRESO = ['tablero','exterior','detalle'];
+export const TIPOS_FOTO_INGRESO = ['tablero','exterior','detalle','video'];
+import {validarVideo,TIPOS_VIDEO} from '../public/js/video-ingreso.js';
 const MOTOR = ['encendido','contacto','no_arranca'];
-const DESCRIPCION = {tablero:'Tablero al ingresar',exterior:'Exterior al ingresar'};
+const DESCRIPCION = {tablero:'Tablero al ingresar',exterior:'Exterior al ingresar',video:'Video al ingresar'};
 export function validarEstadoIngreso(ctx, e) {
   if(!e || !claveIngreso(e.clave))falla('Agregá las fotos del tablero y del exterior en Estado al ingresar.','fotosIngreso');
-  if(!Array.isArray(e.fotos)||e.fotos.length<2||e.fotos.length>12)falla('Cargá entre 2 y 12 fotos del ingreso.','fotosIngreso');
+  if(!Array.isArray(e.fotos)||e.fotos.length<2||e.fotos.length>14||e.fotos.filter(f=>f?.tipo==='video').length>2||e.fotos.filter(f=>f?.tipo!=='video').length>12)falla('Cargá entre 2 y 12 fotos y hasta 2 videos del ingreso.','fotosIngreso');
   if(!['sin_danos','con_danos'].includes(e.carroceria))falla('Indicá si observás daños previos en el auto.','carroceria');
   if(!['sin_testigos','con_testigos','no_enciende'].includes(e.tablero))falla('Indicá cómo está el tablero al ingresar.','tableroEstado');
   // Formato 2 (panel rápido): la observación general es opcional y cada foto de daño apunta a su daño.
@@ -33,11 +34,13 @@ export function validarEstadoIngreso(ctx, e) {
     if(!Number.isSafeInteger(f?.id)||ids.has(f.id))falla('Revisá las fotos del ingreso: hay una referencia inválida o repetida.','fotosIngreso');
     ids.add(f.id);
     const a=uno(ctx.db,'SELECT * FROM adjuntos WHERE taller_id=? AND id=?',ctx.taller.id,f.id);
-    if(!a||a.ingreso_clave!==e.clave||a.creado_por!==ctx.usuario.id||a.visita_id||a.vehiculo_id||a.archivado_at||!TIPOS_FOTO_INGRESO.includes(a.ingreso_tipo)||!['image/jpeg','image/png','image/webp'].includes(a.mime))falla('Una foto no corresponde a este ingreso. Volvé a cargarla.','fotosIngreso');
+    if(a?.ingreso_video)a.ingreso_tipo='video';
+    if(!a||a.ingreso_clave!==e.clave||a.creado_por!==ctx.usuario.id||a.visita_id||a.vehiculo_id||a.archivado_at||!TIPOS_FOTO_INGRESO.includes(a.ingreso_tipo)||!(a.ingreso_tipo==='video'?TIPOS_VIDEO:['image/jpeg','image/png','image/webp']).includes(a.mime)||f.tipo!==a.ingreso_tipo)falla('Una foto o video no corresponde a este ingreso. Volvé a cargarlo.','fotosIngreso');
     if(huellas.has(a.sha256))falla('Usá fotos distintas para el tablero, el exterior y los detalles.','fotosIngreso');
     huellas.add(a.sha256);
     const archivo=path.join(carpetaArchivos(),a.ruta);
     if(!fs.existsSync(archivo)||crypto.createHash('sha256').update(fs.readFileSync(archivo)).digest('hex')!==a.sha256)falla('Una foto no está disponible o cambió en el servidor. Volvé a cargarla.','fotosIngreso');
+    if(a.ingreso_tipo==='video'){try{validarVideo(fs.readFileSync(archivo));}catch(e){falla(e.message,'fotosIngreso');}}
     const base={id:a.id,tipo:a.ingreso_tipo,fecha:a.creado_at,por:ctx.usuario.nombre,sha256:a.sha256};
     if(!v2)return {...base,descripcion:requerido(f.descripcion,'Describí qué muestra cada foto.','fotosIngreso',300)};
     if(a.ingreso_tipo!=='detalle'){if(f.dano!=null)falla('Solo las fotos de daños se asocian a un daño.','fotosIngreso');return {...base,descripcion:opcional(f.descripcion,300)||DESCRIPCION[a.ingreso_tipo]};}

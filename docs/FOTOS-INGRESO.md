@@ -1,5 +1,13 @@
 # Estado y fotos al ingresar · versión 0.6.0
 
+## Video opcional (0.8.1)
+
+Paso 2 incorpora «Videos del ingreso», con cámara/galería y hasta dos clips MP4/MOV. No reemplazan las fotos obligatorias ni las de cada daño. Límite por clip: 10 MiB, 30 segundos y 1280×720 (también vertical). La interfaz y el servidor comprueban tamaño y metadatos del contenedor; no transcodifican ni certifican el contenido. Grabar/exportar en 720p antes de elegir un clip de mayor resolución. La reproducción depende del códec soportado por el dispositivo; se ofrece descarga privada como alternativa.
+
+Se reutilizan claves de carga, recuperación del borrador, vinculación transaccional e historial original. La migración 007 agrega una columna, sin reconstruir adjuntos ni alterar el CHECK histórico de fotos. Máximo seis cargas preparadas de video por borrador para limitar el espacio de reemplazos/descartes; no se purgan archivos automáticamente. Los clips seleccionados se conservan como evidencia privada y entran en respaldos. Ningún video se trata como una miniatura JPG, se reproduce automáticamente o se descarga al abrir el historial (`preload=none`). Soporte HTTP Range autenticado para reproducción parcial. Los límites de video también rigen para nuevas cargas de archivos de la orden; los anteriores no se modifican.
+
+Pruebas en `test/video-ingreso.test.js`: contenedor, duración, resolución horizontal/vertical, tamaño, privacidad, reintento, vínculo, fotos obligatorias y presentación. Los contenedores sintéticos prueban validación y API; no acreditan decodificación audiovisual, cámara ni reproducción en un teléfono físico. Pendiente la comprobación visual y de reproducción por bloqueo del navegador integrado; no publicada en esta intervención.
+
 Pedido del 11/11/2026: registrar el estado previo para poder consultarlo al entregar el auto. Implementación local sobre la candidata de movimiento; no publicada en Hostinger ni GitHub en esta intervención.
 
 ## Uso

@@ -1,6 +1,6 @@
 // Ayudas de interfaz: formato, estados con palabra e ícono, formularios con errores claros, avisos y confirmaciones.
-import { icono } from './iconos.js?v=0.8.0';
-import { iniciarMovimiento, entrada, retirar } from './movimiento.js?v=0.8.0';
+import { icono } from './iconos.js?v=0.8.1';
+import { iniciarMovimiento, entrada, retirar } from './movimiento.js?v=0.8.1';
 iniciarMovimiento();
 
 export const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));

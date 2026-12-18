@@ -9,6 +9,7 @@ import { delTaller } from '../datos.js';
 import { ErrorUsuario, falla, requerido, opcional, texto, normTexto, isoAhora, idEntero } from '../util.js';
 import { carpetaArchivos } from '../config.js';
 import {claveIngreso,TIPOS_FOTO_INGRESO} from '../estado-ingreso.js';
+import {validarVideo,TIPOS_VIDEO} from '../../public/js/video-ingreso.js';
 
 const TIPOS = {
   'image/jpeg': { ext: 'jpg', firma: (b) => b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff },
@@ -26,6 +27,7 @@ export function guardarArchivo(ctx, { ambito, visitaId = null, vehiculoId = null
   const tipo = TIPOS[mime];
   if (!tipo) falla('Ese tipo de archivo no se acepta. Usá fotos (JPG, PNG, WEBP), videos MP4/MOV o documentos PDF.');
   if (!tipo.firma(buf)) falla('El contenido del archivo no coincide con su tipo. Probá exportarlo de nuevo.');
+  if (TIPOS_VIDEO.includes(mime)) { try { validarVideo(buf); } catch(e) { falla(e.message); } }
   let nombre = 'archivo';
   try { nombre = decodeURIComponent(String(ctx.req.headers['x-nombre-archivo'] || 'archivo')); } catch { /* nombre por defecto */ }
   nombre = nombre.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '_').slice(0, 150) || 'archivo';
@@ -51,16 +53,27 @@ export function guardarArchivo(ctx, { ambito, visitaId = null, vehiculoId = null
   }
 }
 
-export function enviarArchivo(res, adj, { descargar = false } = {}) {
+export function enviarArchivo(res, adj, { descargar = false, rango } = {}) {
   const archivo = path.join(carpetaArchivos(), adj.ruta);
   if (!archivo.startsWith(carpetaArchivos()) || !fs.existsSync(archivo)) throw new ErrorUsuario(404, 'El archivo no está disponible en el servidor. Avisá al administrador para restaurarlo desde el respaldo.');
-  res.writeHead(200, {
+  const bytes=fs.statSync(archivo).size;
+  let inicio=0,fin=bytes-1,parcial=false;
+  if(adj.mime.startsWith('video/')&&rango){
+    const m=/^bytes=(\d*)-(\d*)$/.exec(rango);
+    if(!m||(!m[1]&&!m[2])){res.writeHead(416,{'Content-Range':`bytes */${bytes}`});res.end();return;}
+    inicio=m[1]?Number(m[1]):Math.max(0,bytes-Number(m[2]));fin=m[1]&&m[2]?Math.min(Number(m[2]),bytes-1):bytes-1;
+    if(!Number.isSafeInteger(inicio)||!Number.isSafeInteger(fin)||inicio>fin||inicio>=bytes){res.writeHead(416,{'Content-Range':`bytes */${bytes}`});res.end();return;}
+    parcial=true;
+  }
+  res.writeHead(parcial?206:200, {
     'Content-Type': adj.mime,
-    'Content-Length': fs.statSync(archivo).size,
+    'Content-Length': fin-inicio+1,
+    ...(adj.mime.startsWith('video/')?{'Accept-Ranges':'bytes'}:{}),
+    ...(parcial?{'Content-Range':`bytes ${inicio}-${fin}/${bytes}`} :{}),
     'Content-Disposition': `${descargar ? 'attachment' : 'inline'}; filename*=UTF-8''${encodeURIComponent(adj.nombre_original)}`,
     'Cache-Control': 'private, no-store'
   });
-  fs.createReadStream(archivo).pipe(res);
+  fs.createReadStream(archivo,{start:inicio,end:fin}).pipe(res);
 }
 
 export default function rutas(r) {
@@ -68,11 +81,13 @@ export default function rutas(r) {
     exigir(ctx.usuario,'visita.recibir');
     const {clave,tipo,token}=ctx.query;
     if(!claveIngreso(clave)||!claveIngreso(token)||!TIPOS_FOTO_INGRESO.includes(tipo))falla('Reabrí la recepción y elegí el tipo de foto.','fotosIngreso');
-    if(!['image/jpeg','image/png','image/webp'].includes(String(ctx.req.headers['content-type']||'').split(';')[0].trim().toLowerCase()))falla('Elegí una foto JPG, PNG o WEBP.','fotosIngreso');
+    const mime=String(ctx.req.headers['content-type']||'').split(';')[0].trim().toLowerCase();
+    if(!(tipo==='video'?TIPOS_VIDEO:['image/jpeg','image/png','image/webp']).includes(mime))falla(tipo==='video'?'Elegí un video MP4 o MOV.':'Elegí una foto JPG, PNG o WEBP.','fotosIngreso');
+    if(tipo==='video'&&uno(ctx.db,"SELECT COUNT(*) n FROM adjuntos WHERE taller_id=? AND creado_por=? AND ingreso_clave=? AND ingreso_video=1",ctx.taller.id,ctx.usuario.id,clave).n>=6)falla('Este borrador ya tiene 6 cargas de video preparadas. Usá los clips que ya cargaste.','fotosIngreso');
     const n=uno(ctx.db,'SELECT COUNT(*) n FROM adjuntos WHERE taller_id=? AND creado_por=? AND ingreso_clave=?',ctx.taller.id,ctx.usuario.id,clave).n;
     if(n>=36)falla('Este borrador ya tiene muchas fotos preparadas. Iniciá una nueva recepción y elegí solo las necesarias.','fotosIngreso');
     const id=guardarArchivo(ctx,{ambito:'visita',descripcion:`Foto de ingreso en preparación · ${tipo}`});
-    ejecutar(ctx.db,'UPDATE adjuntos SET ingreso_clave=?,ingreso_tipo=?,ingreso_token=? WHERE taller_id=? AND id=?',clave,tipo,token,ctx.taller.id,id);
+    ejecutar(ctx.db,'UPDATE adjuntos SET ingreso_clave=?,ingreso_tipo=?,ingreso_token=?,ingreso_video=? WHERE taller_id=? AND id=?',clave,tipo==='video'?null:tipo,token,tipo==='video'?1:0,ctx.taller.id,id);
     ctx.auditar('Foto de ingreso preparada (todavía sin orden)','adjunto',id,tipo);
     return {id,tipo};
   },{archivo:true});
@@ -80,7 +95,7 @@ export default function rutas(r) {
   r.get('/api/recepcion/fotos',ctx=>{
     exigir(ctx.usuario,'visita.recibir');
     if(!claveIngreso(ctx.query.clave))falla('No se pudo recuperar ese borrador.');
-    return {fotos:todos(ctx.db,'SELECT id,ingreso_tipo AS tipo,ingreso_token AS token FROM adjuntos WHERE taller_id=? AND creado_por=? AND ingreso_clave=? AND visita_id IS NULL AND archivado_at IS NULL',ctx.taller.id,ctx.usuario.id,ctx.query.clave)};
+    return {fotos:todos(ctx.db,"SELECT id,CASE WHEN ingreso_video=1 THEN 'video' ELSE ingreso_tipo END AS tipo,ingreso_token AS token FROM adjuntos WHERE taller_id=? AND creado_por=? AND ingreso_clave=? AND visita_id IS NULL AND archivado_at IS NULL",ctx.taller.id,ctx.usuario.id,ctx.query.clave)};
   });
   r.post('/api/adjuntos', (ctx) => {
     exigir(ctx.usuario, 'adjuntos.subir');
@@ -103,14 +118,14 @@ export default function rutas(r) {
     exigir(ctx.usuario, 'ver.taller');
     const a = delTaller(ctx.db, 'adjuntos', ctx.taller.id, idEntero(ctx.params.id), 'No encontramos ese archivo en este taller.');
     if (a.archivado_at && !puede(ctx.usuario, 'adjuntos.archivar')) throw new ErrorUsuario(404, 'Ese archivo está archivado.');
-    enviarArchivo(ctx.res, a, { descargar: ctx.query.descargar === '1' });
+    enviarArchivo(ctx.res, a, { descargar: ctx.query.descargar === '1', rango:ctx.req.headers.range });
     return undefined;
   });
 
   r.post('/api/adjuntos/:id/archivar', (ctx) => {
     exigir(ctx.usuario, 'adjuntos.archivar', 'Solo el dueño archiva archivos.');
     const a = delTaller(ctx.db, 'adjuntos', ctx.taller.id, idEntero(ctx.params.id), 'No encontramos ese archivo.');
-    if(a.ingreso_tipo&&a.visita_id)falla('Esta foto forma parte del estado registrado al ingresar. Se conserva en la orden; agregá una nota si necesitás aclararla.');
+    if((a.ingreso_tipo||a.ingreso_video)&&a.visita_id)falla('Este archivo forma parte del estado registrado al ingresar. Se conserva en la orden; agregá una nota si necesitás aclararlo.');
     const motivo = requerido(ctx.cuerpo.motivo, 'Escribí por qué se archiva.', 'motivo', 300);
     ejecutar(ctx.db, 'UPDATE adjuntos SET archivado_at = ?, archivado_motivo = ? WHERE id = ?', isoAhora(), motivo, a.id);
     ctx.auditar('Archivo archivado (no se borra)', a.visita_id ? 'visita' : 'adjunto', a.visita_id || a.id, motivo);

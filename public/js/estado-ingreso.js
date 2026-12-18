@@ -1,8 +1,9 @@
-import {api,get} from './api.js?v=0.8.0';
-import {esc,fechaHora,toast,confirmar} from './ui.js?v=0.8.0';
-import {ic} from './diseno.js?v=0.8.0';
+import {api,get} from './api.js?v=0.8.1';
+import {esc,fechaHora,toast,confirmar} from './ui.js?v=0.8.1';
+import {ic} from './diseno.js?v=0.8.1';
+import {validarVideo,TIPOS_VIDEO,MAX_VIDEO,AYUDA_VIDEO} from './video-ingreso.js?v=0.8.1';
 
-export const NOMBRES_FOTO={tablero:'Tablero',exterior:'Exterior',detalle:'Detalle de daño previo'};
+export const NOMBRES_FOTO={tablero:'Tablero',exterior:'Exterior',detalle:'Detalle de daño previo',video:'Video al ingresar'};
 const falla=mensaje=>Object.assign(new Error(mensaje),{campo:'fotosIngreso'});
 // Lo que admite el servidor (POST /api/recepcion/fotos): JPG, PNG o WEBP de hasta 15 MB. HEIC/HEIF no se admite.
 const TIPOS=['image/jpeg','image/png','image/webp'],MAX=15*1024*1024,MAX_FOTOS=12;
@@ -21,7 +22,7 @@ export function enlazarFotosIngreso(box,{clave,inicial=[],guardar,danos=null,car
   let recuperando=fotos.some(f=>f.intentada),enfocar='',nDemo=0;
   const datos=()=>fotos.map(({id,tipo,descripcion,token,intentada,demo:d})=>({id:id||null,tipo,descripcion,token,...(intentada?{intentada:true}:{}),...(d?{demo:true}:{})}));
   const cambio=()=>{if(box.isConnected)guardar();};
-  const propuesta=(tipo,extra)=>tipo==='tablero'?'Tablero al ingresar':tipo==='exterior'?(extra?'Vista adicional del exterior':'Vista exterior al ingresar'):'';
+  const propuesta=(tipo,extra)=>tipo==='video'?'Video al ingresar':tipo==='tablero'?'Tablero al ingresar':tipo==='exterior'?(extra?'Vista adicional del exterior':'Vista exterior al ingresar'):'';
   const deTipo=tipo=>fotos.filter(f=>f.tipo===tipo);
   const principal=tipo=>deTipo(tipo)[0];
   const extras=()=>fotos.filter(f=>(f.tipo==='exterior'||f.tipo==='tablero')&&f!==principal(f.tipo));
@@ -29,14 +30,15 @@ export function enlazarFotosIngreso(box,{clave,inicial=[],guardar,danos=null,car
   const subiendo=f=>f.carga?.estado==='up'||(recuperando&&f.intentada&&!f.carga);
   const fallida=f=>f.carga?.estado==='error';
   const ocupa=f=>!!(f.id||f.carga);
-  const usadas=()=>fotos.filter(ocupa).length;
+  const usadas=()=>fotos.filter(f=>f.tipo!=='video'&&ocupa(f)).length;
   const lugares=()=>['tablero','exterior'].map(tipo=>({id:null,tipo,descripcion:propuesta(tipo),token:crypto.randomUUID()}));
-  const nomFoto=f=>f.tipo==='tablero'?(f===principal('tablero')?'del tablero':'adicional del tablero'):f.tipo==='exterior'?(f===principal('exterior')?'del exterior':'de la vista adicional'):`del daño ${deTipo('detalle').indexOf(f)+1}`;
+  const nomFoto=f=>f.tipo==='video'?'del ingreso':f.tipo==='tablero'?(f===principal('tablero')?'del tablero':'adicional del tablero'):f.tipo==='exterior'?(f===principal('exterior')?'del exterior':'de la vista adicional'):`del daño ${deTipo('detalle').indexOf(f)+1}`;
   const src=(f,c)=>c?.vista||(f.id?`/api/adjuntos/${f.id}`:'');
   const insignia=x=>x?.demo?'<span class="p2-demo">DEMO</span>':'';
   const giro='<span class="p2-giro" aria-hidden="true"></span>';
-  function problema(file){
+  function problema(file,tipo){
     const n=file?.name||'archivo';
+    if(tipo==='video')return !TIPOS_VIDEO.includes(file?.type)?['formato','Elegí un video MP4 o MOV.']:!file.size||file.size>MAX_VIDEO?['tamano','El video debe pesar hasta 10 MB. Grabalo en 720p y hasta 30 segundos.']:null;
     if(!file?.size)return [ 'formato',`«${n}» está vacío. Elegí otra foto.`];
     if(/hei[cf]/i.test(file.type)||/\.hei[cf]$/i.test(n))return ['formato',`«${n}» está en formato HEIC/HEIF, que el sistema no admite. Elegí JPG, PNG o WEBP: en el iPhone, sacala con «Cámara» o exportala como JPG.`];
     if(!TIPOS.includes(file.type))return ['formato',`«${n}» no es una foto admitida. Elegí JPG, PNG o WEBP de hasta 15 MB.`];
@@ -45,7 +47,7 @@ export function enlazarFotosIngreso(box,{clave,inicial=[],guardar,danos=null,car
   }
   const liberar=c=>{if(c?.vista)try{URL.revokeObjectURL(c.vista);}catch{/* Sin vista previa local. */}};
   const vistaLocal=file=>{try{return URL.createObjectURL(file);}catch{return '';}};
-  const candidato=(file,token=crypto.randomUUID())=>{const p=problema(file);return p?{token,estado:'error',errTipo:p[0],error:p[1],nombre:file?.name||''}:{token,estado:'up',archivo:file,nombre:file.name,vista:vistaLocal(file),demo:!!file.demo};};
+  const candidato=(file,token=crypto.randomUUID(),tipo)=>{const p=problema(file,tipo);return p?{token,estado:'error',errTipo:p[0],error:p[1],nombre:file?.name||''}:{token,estado:'up',archivo:file,nombre:file.name,vista:tipo==='video'?'':vistaLocal(file),demo:!!file.demo};};
   const acciones=(f,c,corto)=>`<span class="p2-acc">${c.errTipo==='subida'&&c.archivo?`<button type="button" class="p2-bt" data-reintentar="${f.token}">${ic('refresh')}Reintentar</button>`:`<button type="button" class="p2-bt" data-fuente="${f.token}">${ic('swap_horiz')}Elegir otra</button>`}${c===f.nuevo?`<button type="button" class="p2-bt" data-dejar="${f.token}">${corto?'Entendido':'Dejar la anterior'}</button>`:`<button type="button" class="p2-bt peligro" data-descartar="${f.token}" aria-label="Quitar el archivo con error">${ic('delete')}</button>`}</span>`;
   const avisoCambio=(f,corto)=>`<div class="p2-cambio" role="alert"><p><b>No se cambió la foto ${nomFoto(f)}.</b> ${esc(f.nuevo.error)} Se conserva la foto anterior.</p>${acciones(f,f.nuevo,corto)}</div>`;
 
@@ -104,7 +106,10 @@ export function enlazarFotosIngreso(box,{clave,inicial=[],guardar,danos=null,car
         ${X.filter(f=>f.nuevo?.estado==='error').map(f=>avisoCambio(f,true)).join('')}
         ${errX?`<p class="p2-ayuda e">${ic('error')}<span>${esc(errX.carga.error)} Tocala para elegir otra.</span></p>`:''}
         ${lleno?`<p class="p2-ayuda">${ic('info')}<span>Llegaste al máximo de ${MAX_FOTOS} fotos para este ingreso.</span></p>`:''}</div>
-      <p class="p2-nota">${ic('info')}<span>Las fotos se guardan con la orden recién al confirmar el ingreso.</span></p>
+      <div class="p2-mas" role="group" aria-label="Videos opcionales del ingreso"><div class="p2-mas-h">${ic('videocam')}<b>Videos del ingreso</b><span class="chip">Opcional</span></div><p>${AYUDA_VIDEO}. Grabá en calidad estándar; no se comprime automáticamente.</p>
+      <div class="p2-tiras">${deTipo('video').map(f=>`<div class="p2-tira"><button type="button" ${lista(f)?`data-ver="${f.token}"`:`data-fuente="${f.token}"`} aria-label="${lista(f)?'Ver video':subiendo(f)?'Video subiendo':'Elegir otro video'}">${ic('videocam')}<span>${lista(f)?'Ver video':subiendo(f)?'Subiendo…':'Reintentar'}</span></button></div>`).join('')}${deTipo('video').length<2?`<button type="button" class="p2-tira-add" data-fuente-nueva="video">${ic('videocam')}<span>Agregar video</span></button>`:''}</div>
+      ${deTipo('video').map(f=>`<div class="p2-acc">${fallida(f)?`<p role="alert">${esc(f.carga.error)}</p>`:''}${!lista(f)?`<button type="button" class="p2-bt" ${subiendo(f)?'data-cancelar':'data-descartar'}="${f.token}">Quitar video</button>`:''}${f.nuevo?.estado==='error'?`<p role="alert">No se cambió el video: ${esc(f.nuevo.error)}. Se conserva el anterior.</p><button type="button" class="p2-bt" data-dejar="${f.token}">Dejar el anterior</button>`:''}</div>`).join('')}</div>
+      <p class="p2-nota">${ic('info')}<span>Las fotos y videos se guardan con la orden recién al confirmar el ingreso.</span></p>
       <p class="sr" role="status" data-foto-estado aria-live="polite">${esc(resumenTexto())}</p>`;
     enlazar(box);
     dibujarDanos();
@@ -152,16 +157,16 @@ export function enlazarFotosIngreso(box,{clave,inicial=[],guardar,danos=null,car
   function elegir(tipo,f,files){
     files=[...files].filter(Boolean);if(!files.length)return;
     if(f&&lista(f)){
-      liberar(f.nuevo);const c=candidato(files[0]);f.nuevo=c;dibujar();
+      liberar(f.nuevo);const c=candidato(files[0],crypto.randomUUID(),tipo);f.nuevo=c;dibujar();
       if(c.estado==='up')subir(f,c);else box.querySelector('.p2-cambio')?.focus?.();
       return;
     }
     for(const [i,file] of files.entries()){
       let destino=i===0?f:null;
-      if(!destino&&usadas()>=MAX_FOTOS){toast(`Llegaste al máximo de ${MAX_FOTOS} fotos: no se agregaron todas.`,{error:true});break;}
+      if(!destino&&(tipo==='video'?deTipo('video').length>=2:usadas()>=MAX_FOTOS)){toast(tipo==='video'?'Podés agregar hasta 2 videos.':`Llegaste al máximo de ${MAX_FOTOS} fotos: no se agregaron todas.`,{error:true});break;}
       if(!destino){destino={id:null,tipo,descripcion:propuesta(tipo,true),token:crypto.randomUUID()};fotos.push(destino);}
       if(tipo==='detalle'&&carroceria()!=='con_danos')alDano(); // fotografiar un daño es declararlo
-      liberar(destino.carga);destino.token=crypto.randomUUID();const c=candidato(file,destino.token);destino.carga=c;
+      liberar(destino.carga);destino.token=crypto.randomUUID();const c=candidato(file,destino.token,tipo);destino.carga=c;
       if(c.estado==='up'){destino.intentada=true;subir(destino,c);}
     }
     cambio();dibujar();
@@ -170,6 +175,8 @@ export function enlazarFotosIngreso(box,{clave,inicial=[],guardar,danos=null,car
     if(ocupadas.has(c.token))return;
     ocupadas.add(c.token);c.estado='up';c.error='';c.errTipo='';dibujar();
     try{
+      if(f.tipo==='video')validarVideo(new Uint8Array(await c.archivo.arrayBuffer()));
+      if(!fotos.includes(f)||(c!==f.nuevo&&c!==f.carga))return;
       const r=await api('POST',`/api/recepcion/fotos?clave=${encodeURIComponent(clave)}&tipo=${f.tipo}&token=${c.token}`,undefined,{archivo:c.archivo,idempotencia:c.token,cabeceras:{'X-Nombre-Archivo':encodeURIComponent(c.nombre||'foto')}});
       // Una respuesta tardía solo vale para la carga que la pidió: si se canceló, se quitó o se eligió otra, se descarta.
       if(!fotos.includes(f))return;
@@ -187,12 +194,12 @@ export function enlazarFotosIngreso(box,{clave,inicial=[],guardar,danos=null,car
   // Un archivo con error o una carga cancelada: el lugar obligatorio vuelve a quedar vacío; una vista adicional se quita.
   function descartar(f){
     liberar(f.carga);delete f.carga;
-    if(f===principal(f.tipo)&&f.tipo!=='detalle'||f.tipo==='detalle'){f.token=crypto.randomUUID();f.intentada=false;f.id=null;}
+    if(f.tipo!=='video'&&(f===principal(f.tipo)&&f.tipo!=='detalle'||f.tipo==='detalle')){f.token=crypto.randomUUID();f.intentada=false;f.id=null;}
     else fotos=fotos.filter(x=>x!==f);
     cambio();dibujar();
   }
   function quitar(f){
-    if(!f)return;const i=fotos.indexOf(f),era={...f},obligatoria=f===principal(f.tipo)&&f.tipo!=='detalle';
+    if(!f)return;const i=fotos.indexOf(f),era={...f},obligatoria=f.tipo!=='video'&&f===principal(f.tipo)&&f.tipo!=='detalle';
     liberar(f.nuevo);delete f.nuevo;
     if(f.tipo==='detalle'||obligatoria){Object.assign(f,{id:null,token:crypto.randomUUID(),intentada:false});delete f.demo;delete f.vista;}
     else fotos=fotos.filter(x=>x!==f);
@@ -215,15 +222,16 @@ export function enlazarFotosIngreso(box,{clave,inicial=[],guardar,danos=null,car
   // Hoja para elegir el origen: cámara, galería (varias solo en vistas nuevas) y, solo en la demostración, foto de prueba.
   function fuente(tipo,f,origen){
     const reemplazo=f&&lista(f),varias=tipo==='exterior'&&!f;
-    const nom={tablero:'del tablero',exterior:f&&f===principal('exterior')?'del exterior':'del exterior (vista adicional)',detalle:'del daño'}[tipo];
+    const video=tipo==='video',tipos=video?TIPOS_VIDEO:TIPOS;
+    const nom={tablero:'del tablero',exterior:f&&f===principal('exterior')?'del exterior':'del exterior (vista adicional)',detalle:'del daño',video:'del ingreso'}[tipo];
     const consejo={tablero:'Que se lean los testigos y los kilómetros. Si no enciende, sacala igual.',exterior:f===principal('exterior')&&f?'El auto completo, de frente o en diagonal.':'Frente, atrás y laterales. Podés elegir varias de la galería.',detalle:'De cerca, que se vea el daño y dónde está.'}[tipo];
     const d=document.createElement('dialog');d.className='hoja-dlg p2-hoja';d.setAttribute('aria-labelledby','p2-hoja-t');
-    d.innerHTML=`<header><h2 id="p2-hoja-t">${reemplazo?'Cambiar foto':'Foto'} ${nom}</h2><button type="button" class="ibtn" data-cerrar aria-label="Cerrar">${ic('close')}</button></header><div class="hoja-c">
-      <div class="p2-fuentes"><label class="p2-fuente">${ic('photo_camera')}<span>Cámara</span><small>Sacar ahora</small><input type="file" accept="${TIPOS.join(',')}" capture="environment" data-archivo></label>
-        <label class="p2-fuente">${ic('photo_library')}<span>Galería</span><small>${varias?'Una o varias':'Elegir del teléfono'}</small><input type="file" accept="${TIPOS.join(',')}" ${varias?'multiple':''} data-archivo></label></div>
+    d.innerHTML=`<header><h2 id="p2-hoja-t">${video?(reemplazo?'Cambiar video':'Video'):reemplazo?'Cambiar foto':'Foto'} ${nom}</h2><button type="button" class="ibtn" data-cerrar aria-label="Cerrar">${ic('close')}</button></header><div class="hoja-c">
+      <div class="p2-fuentes"><label class="p2-fuente">${ic(video?'videocam':'photo_camera')}<span>Cámara</span><small>${video?'Grabar en 720p':'Sacar ahora'}</small><input type="file" accept="${tipos.join(',')}" capture="environment" data-archivo></label>
+        <label class="p2-fuente">${ic('photo_library')}<span>Galería</span><small>${varias?'Una o varias':'Elegir del teléfono'}</small><input type="file" accept="${tipos.join(',')}" ${varias?'multiple':''} data-archivo></label></div>
       ${reemplazo?`<p class="p2-aviso info">${ic('info')}<span>La foto actual se conserva hasta que la nueva esté lista.</span></p>`:''}
-      <p class="p2-consejo">${ic('info')}<span>${consejo}<br><small>${FORMATOS}</small></span></p>
-      ${demo?`<button type="button" class="p2-demo-b" data-demo><span class="p2-demo-tag">DEMO</span><span><b>Usar foto de prueba</b><small>Solo en la demostración. No es una foto real del auto.</small></span></button>`:''}</div>`;
+      <p class="p2-consejo">${ic('info')}<span>${video?'Grabá un clip corto. El video complementa las fotos obligatorias, no las reemplaza.':consejo}<br><small>${video?AYUDA_VIDEO:FORMATOS}</small></span></p>
+      ${demo&&!video?`<button type="button" class="p2-demo-b" data-demo><span class="p2-demo-tag">DEMO</span><span><b>Usar foto de prueba</b><small>Solo en la demostración. No es una foto real del auto.</small></span></button>`:''}</div>`;
     document.body.append(d);
     let elegido=null;
     d.querySelectorAll('[data-archivo]').forEach(inp=>inp.onchange=()=>{elegido=[...inp.files];d.close();});
@@ -236,11 +244,11 @@ export function enlazarFotosIngreso(box,{clave,inicial=[],guardar,danos=null,car
   // Hoja de una foto: verla, corregir qué muestra (salvo daños, que se describen en su tarjeta), cambiarla o quitarla.
   function ver(f,origen){
     if(!f||!lista(f))return;
-    const i=deTipo(f.tipo).indexOf(f),titulo=f.tipo==='detalle'?`Daño ${i+1}`:f===principal(f.tipo)?NOMBRES_FOTO[f.tipo]:f.tipo==='tablero'?'Vista adicional del tablero':'Vista adicional del exterior';
-    const obligatoria=f.tipo==='detalle'||f===principal(f.tipo);
+    const i=deTipo(f.tipo).indexOf(f),titulo=f.tipo==='video'?`Video ${i+1} al ingresar`:f.tipo==='detalle'?`Daño ${i+1}`:f===principal(f.tipo)?NOMBRES_FOTO[f.tipo]:f.tipo==='tablero'?'Vista adicional del tablero':'Vista adicional del exterior';
+    const video=f.tipo==='video',obligatoria=!video&&(f.tipo==='detalle'||f===principal(f.tipo));
     const d=document.createElement('dialog');d.className='hoja-dlg p2-hoja';d.setAttribute('aria-labelledby','p2-ver-t');
     const pintar=(confirmar=false)=>{d.innerHTML=`<header><h2 id="p2-ver-t">${esc(titulo)}</h2><button type="button" class="ibtn" data-cerrar aria-label="Cerrar">${ic('close')}</button></header><div class="hoja-c">
-      <img class="p2-grande" src="${src(f)}" alt="${esc(f.descripcion||titulo)}">
+      ${video?`<video class="p2-grande" controls playsinline preload="metadata" src="${src(f)}" aria-label="${esc(f.descripcion||'Video al ingresar')}"></video><p class="small">Si el navegador no reproduce este formato, <a href="${src(f)}?descargar=1">descargá el video</a>.</p>`:`<img class="p2-grande" src="${src(f)}" alt="${esc(f.descripcion||titulo)}">`}
       <p class="p2-meta">${f.demo?'<span class="chip p2-chip-demo">DEMO · foto de prueba</span>':''}<span>Preparada para este ingreso · se guarda con la orden al confirmar</span></p>
       ${f.nuevo?.estado==='up'?`<p class="p2-aviso info">${ic('hourglass_top')}<span>Cambiando por otra foto. Esta sigue hasta que la nueva esté lista.</span></p>`:''}
       ${f.tipo!=='detalle'?`<label class="p2-campo"><span>Qué muestra esta foto</span><input class="p2-inp" type="text" data-desc maxlength="300" value="${esc(f.descripcion)}" placeholder="Ej.: frente y lateral derecho"></label>`:''}
@@ -290,7 +298,7 @@ export function enlazarFotosIngreso(box,{clave,inicial=[],guardar,danos=null,car
   // Elegir archivos para un lugar (por token) o para una vista nueva, y cancelar: lo que hacen la hoja y los botones.
   const cargar=(tipo,files,token=null)=>elegir(tipo,token?fotos.find(f=>f.token===token)||null:null,files);
   return {datos,refrescar:dibujar,pendientes,cargar,cancelar:token=>cancelar(fotos.find(f=>f.token===token)),
-    estado:()=>({tablero:deTipo('tablero').filter(lista).length,exterior:deTipo('exterior').filter(lista).length,detalle:deTipo('detalle').length,subiendo:fotos.filter(f=>subiendo(f)||f.nuevo?.estado==='up').length+(recuperando?1:0),fallidas:fotos.filter(fallida).map(f=>f.tipo),danosSinTexto:deTipo('detalle').filter(f=>!f.descripcion.trim()).length,danosSinFoto:deTipo('detalle').filter(f=>!lista(f)&&!subiendo(f)).length,miniaturas:fotos.filter(lista).map(f=>({src:src(f),demo:!!f.demo}))}),
+    estado:()=>({tablero:deTipo('tablero').filter(lista).length,exterior:deTipo('exterior').filter(lista).length,detalle:deTipo('detalle').length,videos:deTipo('video').filter(lista).length,subiendo:fotos.filter(f=>subiendo(f)||f.nuevo?.estado==='up').length+(recuperando?1:0),fallidas:fotos.filter(fallida).map(f=>f.tipo),danosSinTexto:deTipo('detalle').filter(f=>!f.descripcion.trim()).length,danosSinFoto:deTipo('detalle').filter(f=>!lista(f)&&!subiendo(f)).length,miniaturas:fotos.filter(f=>lista(f)&&f.tipo!=='video').map(f=>({src:src(f),demo:!!f.demo}))}),
     tieneFotos:()=>fotos.some(f=>f.id||f.carga||f.nuevo),
     tieneDanos:()=>deTipo('detalle').some(f=>f.descripcion.trim()||ocupa(f)),
     asegurarDano(){if(!deTipo('detalle').length){fotos.push({id:null,tipo:'detalle',descripcion:'',token:crypto.randomUUID()});cambio();}dibujar();},
@@ -341,5 +349,5 @@ export function vistaEstadoIngreso(v) {
   const e=v.recepcion?.estadoIngreso;
   if(!e)return '<section class="bloque"><h2>Estado al ingresar</h2><p class="muted">Esta orden anterior no tiene registro fotográfico de ingreso. No se agregó información retroactiva.</p></section>';
   const v2=e.version===2,titulo=f=>f.tipo==='detalle'&&f.dano!=null?`Daño ${f.dano+1}`:NOMBRES_FOTO[f.tipo];
-  return `<section class="bloque estado-ingreso"><h2>Estado al ingresar</h2><p class="small muted">Registrado ${esc(fechaHora(e.registradoAt))} por ${esc(e.registradoPor)}. Se conserva el registro original.</p><dl class="resumen-kv"><div><dt>Carrocería e interior</dt><dd>${e.carroceria==='con_danos'?'Con daños previos observados':'Sin daños visibles observados'}</dd></div><div><dt>Tablero</dt><dd>${esc((v2?TABLERO_2:TABLERO)[e.tablero])}${e.motor?' · '+esc(MOTOR[e.motor]):''}</dd></div></dl>${e.testigos?`<p><strong>${v2?(e.tablero==='no_enciende'?'Por qué no enciende el tablero':'Testigos que se ven'):'Testigos / aclaración'}:</strong> ${esc(e.testigos)}</p>`:''}${v2&&e.danos?.length?`<ol class="estado-ingreso__danos">${e.danos.map(d=>`<li><strong>Daño ${d.n}:</strong> ${esc(d.descripcion)} <span class="small muted">(${d.fotos.length} ${d.fotos.length===1?'foto':'fotos'})</span></li>`).join('')}</ol>`:''}${e.observaciones?`<p><strong>${v2?'Aclaración':'Observaciones al ingresar'}:</strong> ${esc(e.observaciones)}</p>`:''}<div class="rec-fotos-lista">${e.fotos.map(f=>`<figure class="rec-foto"><a href="/api/adjuntos/${f.id}" target="_blank" rel="noopener"><img src="/api/adjuntos/${f.id}" alt="${esc(f.descripcion)}" width="320" height="200" loading="lazy"></a><figcaption><strong>${esc(titulo(f))}</strong><p>${esc(f.descripcion)}</p><small>Cargada ${esc(fechaHora(f.fecha))} · ${esc(f.por)}</small></figcaption></figure>`).join('')}</div><p class="small muted">Este registro describe lo observado al ingreso; no es un diagnóstico ni autoriza reparaciones. Las aclaraciones posteriores van en las notas del historial.</p></section>`;
+  return `<section class="bloque estado-ingreso"><h2>Estado al ingresar</h2><p class="small muted">Registrado ${esc(fechaHora(e.registradoAt))} por ${esc(e.registradoPor)}. Se conserva el registro original.</p><dl class="resumen-kv"><div><dt>Carrocería e interior</dt><dd>${e.carroceria==='con_danos'?'Con daños previos observados':'Sin daños visibles observados'}</dd></div><div><dt>Tablero</dt><dd>${esc((v2?TABLERO_2:TABLERO)[e.tablero])}${e.motor?' · '+esc(MOTOR[e.motor]):''}</dd></div></dl>${e.testigos?`<p><strong>${v2?(e.tablero==='no_enciende'?'Por qué no enciende el tablero':'Testigos que se ven'):'Testigos / aclaración'}:</strong> ${esc(e.testigos)}</p>`:''}${v2&&e.danos?.length?`<ol class="estado-ingreso__danos">${e.danos.map(d=>`<li><strong>Daño ${d.n}:</strong> ${esc(d.descripcion)} <span class="small muted">(${d.fotos.length} ${d.fotos.length===1?'foto':'fotos'})</span></li>`).join('')}</ol>`:''}${e.observaciones?`<p><strong>${v2?'Aclaración':'Observaciones al ingresar'}:</strong> ${esc(e.observaciones)}</p>`:''}<div class="rec-fotos-lista">${e.fotos.map(f=>`<figure class="rec-foto">${f.tipo==='video'?`<video controls playsinline preload="none" src="/api/adjuntos/${f.id}" aria-label="${esc(f.descripcion)}" style="width:100%;max-height:240px"></video><a href="/api/adjuntos/${f.id}?descargar=1">Descargar video</a>`:`<a href="/api/adjuntos/${f.id}" target="_blank" rel="noopener"><img src="/api/adjuntos/${f.id}" alt="${esc(f.descripcion)}" width="320" height="200" loading="lazy"></a>`}<figcaption><strong>${esc(titulo(f))}</strong><p>${esc(f.descripcion)}</p><small>Cargada ${esc(fechaHora(f.fecha))} · ${esc(f.por)}</small></figcaption></figure>`).join('')}</div><p class="small muted">Este registro describe lo observado al ingreso; no es un diagnóstico ni autoriza reparaciones. Las aclaraciones posteriores van en las notas del historial.</p></section>`;
 }

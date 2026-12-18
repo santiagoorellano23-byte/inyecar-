@@ -1,10 +1,10 @@
-import {get,post,claveDeEnvio} from '../api.js?v=0.8.0';
-import {esc,icono,fecha,campo,casilla,leerForm,alEnviar,mostrarError,limpiarErrores,toast,confirmar,copiar,numeroEntrada} from '../ui.js?v=0.8.0';
-import {enlazarModelos} from './autos.js?v=0.8.0';
-import {entrada,detenerMovimiento} from '../movimiento.js?v=0.8.0';
-import {MARCAS,MOTIVOS,material,resumenMotivos,leerBorrador,guardarBorrador,borrarBorrador,borradorPara,ultimaLectura,visitaRelacionada} from '../recepcion-modelo.js?v=0.8.0';
-import {enlazarFotosIngreso,FORMATOS,registroIngreso} from '../estado-ingreso.js?v=0.8.0';
-import {ic,placa as placaD,logoMarca} from '../diseno.js?v=0.8.0';
+import {get,post,claveDeEnvio} from '../api.js?v=0.8.1';
+import {esc,icono,fecha,campo,casilla,leerForm,alEnviar,mostrarError,limpiarErrores,toast,confirmar,copiar,numeroEntrada} from '../ui.js?v=0.8.1';
+import {enlazarModelos} from './autos.js?v=0.8.1';
+import {entrada,detenerMovimiento} from '../movimiento.js?v=0.8.1';
+import {MARCAS,MOTIVOS,material,resumenMotivos,leerBorrador,guardarBorrador,borrarBorrador,borradorPara,ultimaLectura,visitaRelacionada} from '../recepcion-modelo.js?v=0.8.1';
+import {enlazarFotosIngreso,FORMATOS,registroIngreso} from '../estado-ingreso.js?v=0.8.1';
+import {ic,placa as placaD,logoMarca} from '../diseno.js?v=0.8.1';
 
 const PASOS=['Auto','Estado al ingresar','Motivo','Kilometraje','Autorización','Datos opcionales','Revisión'];
 const falla=(message,campo)=>Object.assign(new Error(message),{campo});
@@ -247,7 +247,7 @@ export default async function recibir({app,query}){
       [[1,okF],[2,okT],[3,okC],[4,ver]].forEach(([n,ok])=>{const s=f.querySelector(`[data-n2="${n}"]`);s.classList.toggle('ok',ok);s.innerHTML=ok?`${ic('check')}<span class="sr">completo</span>`:String(n);});
       f.querySelector('#p2-tablero').classList.toggle('p2-error',intento2&&k.has('tablero'));f.querySelector('#p2-carroceria').classList.toggle('p2-error',intento2&&k.has('carroceria'));
       f.querySelectorAll('[data-det]').forEach(x=>{const err=intento2&&k.has('tableroNota')&&x.dataset.det===d.tableroEstado;x.classList.toggle('p2-error',err);x.querySelector('input,textarea').toggleAttribute('aria-invalid',err);});
-      const M=e.miniaturas;f.querySelector('[data-ver-fotos]').innerHTML=`${M.slice(0,5).map(m=>`<img src="${m.src}" alt="">`).join('')}${M.length>5?`<span class="p2-mas-n">+${M.length-5}</span>`:''}<small>${M.length?M.length+(M.length===1?' foto':' fotos'):'Sin fotos todavía'}</small>`;
+      const M=e.miniaturas;f.querySelector('[data-ver-fotos]').innerHTML=`${M.slice(0,5).map(m=>`<img src="${m.src}" alt="">`).join('')}${M.length>5?`<span class="p2-mas-n">+${M.length-5}</span>`:''}<small>${M.length?M.length+(M.length===1?' foto':' fotos'):'Sin fotos todavía'}${e.videos?` · ${e.videos} ${e.videos===1?'video':'videos'}`:''}</small>`;
       const tab=d.tableroEstado==='sin_testigos'?'Sin alertas observadas':d.tableroEstado==='con_testigos'?'Con testigos'+(d.testigosVer.trim()?': '+d.testigosVer.trim():''):d.tableroEstado==='no_enciende'?'No enciende'+(d.noEncVer.trim()?': '+d.noEncVer.trim():''):'';
       const car=d.carroceria==='sin_danos'?'Sin daños visibles observados':d.carroceria==='con_danos'?`${e.detalle} ${e.detalle===1?'daño previo':'daños previos'}`:'';
       f.querySelector('[data-ver-datos]').innerHTML=`<dt>Tablero</dt><dd class="${tab?'':'falta'}">${esc(tab||'Falta indicar')}</dd><dt>Carrocería</dt><dd class="${car?'':'falta'}">${esc(car||'Falta indicar')}</dd>`;
@@ -441,7 +441,7 @@ export default async function recibir({app,query}){
     const textoAut=d=>d.tipo==='service'?'Service ya autorizado':d.tipo==='revision'?`Revisión y presupuesto · ${d.revisionCosto==='si'?'con costo':d.revisionCosto==='no'?'sin costo':'costo sin indicar'}`:'';
     const resumenPasos=()=>{
       const d=campos(),fotos=fotosIngreso?.datos()||[];
-      return [textoAuto(d)||'Sin auto elegido',`${fotos.length} foto${fotos.length===1?'':'s'} · ${d.carroceria==='con_danos'?'con daños previos':d.carroceria==='sin_danos'?'sin daños visibles':'estado por indicar'}`,resumenMotivos(motivos,d.otro)||d.relato||'Sin motivo',d.sinKm?'Sin lectura':d.km?d.km+' km':'',textoAut(d),omitido6?'Omitido':[d.responsableId?'Con responsable':'',retiroDe(d)?'Retiro acordado':'',d.urgente?'Urgente':''].filter(Boolean).join(' · ')||'Sin datos opcionales',''];
+      return [textoAuto(d)||'Sin auto elegido',`${fotos.filter(x=>x.tipo!=='video').length} fotos${fotos.some(x=>x.tipo==='video')?' · '+fotos.filter(x=>x.tipo==='video').length+' videos':''} · ${d.carroceria==='con_danos'?'con daños previos':d.carroceria==='sin_danos'?'sin daños visibles':'estado por indicar'}`,resumenMotivos(motivos,d.otro)||d.relato||'Sin motivo',d.sinKm?'Sin lectura':d.km?d.km+' km':'',textoAut(d),omitido6?'Omitido':[d.responsableId?'Con responsable':'',retiroDe(d)?'Retiro acordado':'',d.urgente?'Urgente':''].filter(Boolean).join(' · ')||'Sin datos opcionales',''];
     };
     // Estado del envío en el paso 7: un error del servidor (no se guardó) es distinto de un corte (no se sabe).
     const heroFinal=L=>{
@@ -469,7 +469,7 @@ export default async function recibir({app,query}){
       const motivosTxt=resumenMotivos(motivos,d.otro);
       f.querySelector('[data-revision-final]').innerHTML=[
         rv(0,'directions_car','Auto y cliente',`<div class="rb-auto">${placa}<b>${esc((modo==='nuevo'?[marcaModelo(d),d.anio]:[marcaModelo(elegido),elegido?.anio]).filter(Boolean).join(' ')||'Sin marca ni modelo')}</b></div><dl class="rb-kv">${kv('Cliente',[cli.nombre,cli.tel].filter(Boolean).join(' · ')||'Falta indicar',cli.nombre?'':'falta')}${modo==='nuevo'&&d.sinPatente&&d.identificacion.trim()?kv('Cómo reconocerlo',d.identificacion.trim()):''}</dl>`,{boton:'Cambiar auto'}),
-        rv(1,'photo_camera','Fotos y estado',`<div class="rb-th" aria-label="${M.length} ${M.length===1?'foto':'fotos'}">${M.slice(0,4).map(m=>`<img src="${m.src}" alt="">`).join('')}<small>${M.length?`${M.length} ${M.length===1?'foto':'fotos'}`:'Sin fotos todavía'}</small></div><dl class="rb-kv">${kv('Estado observado',d.ingresoObservaciones||'Falta indicar',d.ingresoObservaciones?'':'falta')}</dl>`,{boton:'Cambiar fotos'}),
+        rv(1,'photo_camera','Fotos y estado',`<div class="rb-th" aria-label="${M.length} ${M.length===1?'foto':'fotos'}">${M.slice(0,4).map(m=>`<img src="${m.src}" alt="">`).join('')}<small>${M.length?`${M.length} ${M.length===1?'foto':'fotos'}`:'Sin fotos todavía'}${e.videos?` · ${e.videos} ${e.videos===1?'video':'videos'}`:''}</small></div><dl class="rb-kv">${kv('Estado observado',d.ingresoObservaciones||'Falta indicar',d.ingresoObservaciones?'':'falta')}</dl>`,{boton:'Cambiar fotos'}),
         rv(1,'speed','Tablero y testigos',`<dl class="rb-kv">${kv('Tablero',[tab,d.ingresoTestigos].filter(Boolean).join(' · ')||'Falta indicar',tab?'':'falta')}</dl>`,{boton:'Cambiar testigos'}),
         rv(2,'build','Motivo',`${motivosTxt?`<div class="rb-mchips">${motivosTxt.split(' · ').map(m=>`<span class="chip rb-gris">${esc(m)}</span>`).join('')}</div>`:''}${d.relato.trim()?`<dl class="rb-kv">${kv('En palabras del cliente',d.relato.trim())}</dl>`:''}${!motivosTxt&&!d.relato.trim()?`<dl class="rb-kv">${kv('Motivo','Falta indicar','falta')}</dl>`:''}`,{boton:'Cambiar motivo'}),
         rv(3,'speed','Kilometraje',`<dl class="rb-kv">${kv('Lectura del tablero',d.sinKm?'Sin lectura':d.km?d.km+' km':'Falta indicar',d.sinKm||d.km?'':'falta')}${d.kmExplicacion.trim()?kv('Aclaración',d.kmExplicacion.trim()):''}</dl>`,{boton:'Cambiar km'}),

@@ -1,14 +1,15 @@
 // Secciones de la visita. Cada una devuelve { html, enlazar(raiz) } y vuelve a dibujar con datos del servidor tras cada acción.
-import { api, get, post, put, claveDeEnvio } from '../api.js?v=0.8.0';
+import { api, get, post, put, claveDeEnvio } from '../api.js?v=0.8.1';
 import {
   esc, icono, pesos, cant, km, fecha, fechaHora, cuando, chip, chipRespuesta, chipEtapa, ETAPAS, TIPO_LINEA, MEDIOS, UNIDADES, CANALES, campo, opcionesRadio, casilla,
   alEnviar, toast, confirmar, aviso, leerForm, mostrarError, limpiarErrores, aEntradaDinero, aEntradaCant, copiar, numeroEntrada, revisarPago
-} from '../ui.js?v=0.8.0';
-import { qrSVG } from '../qr-util.js?v=0.8.0';
-import {catalogoPresupuesto,enlazarCatalogoPresupuesto} from '../presupuesto-pos.js?v=0.8.0';
-import {normalizar} from '../seleccion-rapida.js?v=0.8.0';
-import {vistaHallazgos,enlazarHallazgos} from '../hallazgos.js?v=0.8.0';
-import {leerCobro,guardarCobro,borrarCobro} from '../cobro-pendiente.js?v=0.8.0';
+} from '../ui.js?v=0.8.1';
+import { qrSVG } from '../qr-util.js?v=0.8.1';
+import {catalogoPresupuesto,enlazarCatalogoPresupuesto} from '../presupuesto-pos.js?v=0.8.1';
+import {normalizar} from '../seleccion-rapida.js?v=0.8.1';
+import {vistaHallazgos,enlazarHallazgos} from '../hallazgos.js?v=0.8.1';
+import {leerCobro,guardarCobro,borrarCobro} from '../cobro-pendiente.js?v=0.8.1';
+import {validarVideo,TIPOS_VIDEO} from '../video-ingreso.js?v=0.8.1';
 
 const resp = (l) => l.respuesta?.respuesta || (l.autorizada_ingreso ? 'autoriza' : null);
 const RESULTADOS = [['resuelto', 'Resuelto y comprobado', 'check'], ['mejoro', 'Mejoró, pero falta resolver', 'alerta'], ['no_reproducido', 'No se pudo reproducir el problema', 'info'], ['pendiente', 'Sigue pendiente', 'reloj']];
@@ -1069,7 +1070,7 @@ export function seccionArchivos(v, app, avisos) {
       ${v.adjuntos.length ? `<div class="grupos" style="grid-template-columns:repeat(auto-fill,minmax(180px,1fr))">${v.adjuntos.map((a) => `<figure class="panel" style="margin:0;overflow:hidden">${a.mime.startsWith('image/') ? `<a href="/api/adjuntos/${a.id}" target="_blank" rel="noopener"><img src="/api/adjuntos/${a.id}" alt="${esc(a.descripcion || a.nombre_original)}" loading="lazy" width="400" height="300" style="width:100%;aspect-ratio:4/3;object-fit:cover;background:var(--surface-3)"></a>` : `<a class="panel__cuerpo fila" href="/api/adjuntos/${a.id}" target="_blank" rel="noopener">${icono(a.mime.startsWith('video/') ? 'camara' : 'documento')}<span>${esc(a.nombre_original)}</span></a>`}
         <figcaption class="panel__cuerpo small" style="padding:10px"><strong>${esc(a.descripcion || a.nombre_original)}</strong><br><span class="muted xs">${esc(a.por || '')} · ${esc(fechaHora(a.creado_at))}</span></figcaption></figure>`).join('')}</div>` : '<p class="muted">Todavía no hay archivos en esta visita.</p>'}
       ${app.puede('adjuntos.subir') && !v.anulada_at ? `<form class="form panel panel__cuerpo" id="f-archivo" novalidate><div class="fila-campos">
-          <div class="campo" data-campo="archivo"><label for="arc-in">Foto, video o PDF (hasta 15 MB)</label><input id="arc-in" type="file" name="archivo" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,application/pdf" required></div>
+          <div class="campo" data-campo="archivo"><label for="arc-in">Foto o PDF hasta 15 MB · video MP4/MOV hasta 10 MB, 30 s y 720p</label><input id="arc-in" type="file" name="archivo" accept="image/jpeg,image/png,image/webp,video/mp4,video/quicktime,application/pdf" required></div>
           ${campo({ nombre: 'descripcion', etiqueta: 'Qué muestra', placeholder: 'Ej.: pérdida en amortiguador trasero izquierdo' })}</div>
         <button class="btn btn-primario" type="submit">${icono('subir')}Subir archivo</button></form>` : ''}
     </section>
@@ -1094,6 +1095,7 @@ export function seccionArchivos(v, app, avisos) {
         const archivo = fa.querySelector('#arc-in').files[0];
         if (!archivo) throw Object.assign(new Error('Elegí un archivo.'), { campo: 'archivo' });
         if (archivo.size > 15 * 1024 * 1024) throw Object.assign(new Error('El archivo supera los 15 MB. Probá con una foto más liviana.'), { campo: 'archivo' });
+        if(TIPOS_VIDEO.includes(archivo.type)){try{validarVideo(new Uint8Array(await archivo.arrayBuffer()));}catch(e){throw Object.assign(e,{campo:'archivo'});}}
         await api('POST', `/api/adjuntos?ambito=visita&visitaId=${v.id}&descripcion=${encodeURIComponent(d.descripcion || '')}`, undefined, { archivo, cabeceras: { 'X-Nombre-Archivo': encodeURIComponent(archivo.name) } });
         toast('Archivo guardado en la visita.');
         app.recargar();
